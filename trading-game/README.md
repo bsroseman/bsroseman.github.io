@@ -25,9 +25,9 @@ If the site is served from a custom domain, add it under *Authentication → Set
 
 **Students** open the same link, type their first name and the room code, and appear in your lobby. If a student's device shows them offline, the grey dot next to their name tells you.
 
-**Start a game.** Check the settings (defaults are 6 rounds, 2 pass cards, up to 3 shares per order, a $6 maximum spread, a 1-second quote window, 2 market makers, and between 1 and 3 informed traders, the exact number drawn at random each game). Tick a player's box to make them a market maker, or leave it to the app, which favours students who have not made markets yet. Click **Start game**. The app flips the coin, deals roles, and shows each student a private role card.
+**Start a game.** Check the settings (defaults are 6 rounds, 2 pass cards, up to 3 shares per order, a $6 maximum spread, a 1-second quote window, 2 market makers, and between 1 and 3 informed traders, the exact number drawn at random each game). Tick a player's box to make them a market maker, or leave it to the app, which favours students who have not made markets yet. **Add a computer market maker** puts a dealer named Computer MM in one of the market-maker seats: it starts at 50/50 on the value, updates that belief after every trade on the tape (assuming the midpoint of the informed range is informed) and always quotes the break-even bid and ask, so it is the zero-expected-profit benchmark the students are competing with; it sees nothing the students cannot. The host tally shows its current belief. Click **Start game**. The app flips the coin, deals roles, and shows each student a private role card.
 
-**During the round** the host screen shows whose turn it is, both quotes, a tally of every player with roles (only you can see the roles and the true value), the tape, the chart and a zero-sum check. Buttons let you pause, skip a trader who has wandered off, or end the round early. The game cannot proceed while your host tab is closed; students see a banner saying so, and it resumes when you reopen the page.
+**During the round** the host screen shows whose turn it is, both quotes, a tally of every player (positions, P&L, trader roles and the true value stay hidden until you click **Show roles (private)**, so the host screen is safe to project; it flips back to the hidden view every game), the tape, the chart and a zero-sum check. Buttons let you pause, skip a trader who has wandered off, or end the round early. The game cannot proceed while your host tab is closed; students see a banner saying so, and it resumes when you reopen the page.
 
 **Reveal.** When the rounds are done, click **Reveal**. Everyone sees the true value, who was informed, P&L at the true value, and their rank within their role. Click **Export CSV** to download the trade log.
 
@@ -39,11 +39,11 @@ Anyone can rehearse the screens alone, with no room and no Firebase, by opening 
 
 ## Rules of the game (as implemented)
 
-- The stock is worth $100 or $120, 50/50. Everyone starts with zero shares and zero cash. Short positions are allowed. The game is zero-sum.
+- The stock is worth $100 or $130, 50/50. Everyone starts with zero shares and zero cash. Short positions are allowed. The game is zero-sum.
 - Market makers must have both a bid and an ask posted, no further apart than the maximum spread. Both must post an opening quote before the first turn starts. They get no pass cards.
 - Traders go in a fixed random order for the set number of rounds. On a turn a trader buys or sells 1 to the maximum number of shares at the best quote, or plays a pass card. With no pass cards left they must trade. If both market makers show the same best price, the trader picks one.
 - Live quotes freeze during a trader's turn. After the fill there is a quote window with a visible countdown. Market makers can change their pending quote at any time, including during a turn; it only ever goes live when the window closes. The market maker screen shows live and pending quotes side by side.
-- P&L is shown in two columns, "if $100" and "if $120", because most players do not know the answer. At the reveal, P&L is computed at the true value and players are ranked within role.
+- P&L is shown in two columns, "if $100" and "if $130", because most players do not know the answer. At the reveal, P&L is computed at the true value and players are ranked within role.
 
 ## How the pieces fit
 
@@ -55,6 +55,7 @@ Anyone can rehearse the screens alone, with no room and no Firebase, by opening 
 | `referee.js` | The host's game loop. Validates every order and pending quote, records fills, runs the quote window, advances turns, builds the reveal. Runs only in the host's browser. |
 | `app.js` | Firebase wiring, routing between screens, rendering. |
 | `practice.js`, `localdb.js` | Solo practice mode: dummy players and the in-memory store they run against. |
+| `botmm.js` | The optional computer market maker: joins a real room as a player and quotes like the risk-neutral (Bayesian) dealer, driven from the host tab. |
 | `firebase-config.js` | Your project's public config. |
 | `database.rules.json` | Security rules to publish in the console. |
 | `tests/` | Unit tests for the engine and an end-to-end test of the referee against an in-memory stand-in for the database. |

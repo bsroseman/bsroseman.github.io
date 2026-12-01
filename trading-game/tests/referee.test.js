@@ -40,6 +40,9 @@ function fakeDb() {
     update: async (obj) => {
       for (const [path, val] of Object.entries(obj)) {
         assertNoUndefined(val, path);
+        // database.rules.json grants the host write access to private/<uid> only, not to
+        // the private node as a whole; Firebase rejects the entire multi-path update then.
+        if (/(^|\/)private\/?$/.test(path)) throw new Error(`PERMISSION_DENIED: write to ${path} (host may only write private/<uid>)`);
         const [o, k] = walk(path, true);
         if (val === null) delete o[k]; else o[k] = structuredClone(val);
       }
@@ -83,7 +86,7 @@ function harness({ db = fakeDb(), seed = 5, settings = {} } = {}) {
   // zero-sum invariant checked on every single write
   db.onChange(() => {
     const pos = db.read(base + 'public/positions');
-    if (pos) assert.deepEqual(sumPnl(pos), { at100: 0, at120: 0 }, 'P&L must sum to zero after every write');
+    if (pos) assert.deepEqual(sumPnl(pos), { at100: 0, at130: 0 }, 'P&L must sum to zero after every write');
   });
   const h = {
     db, ref, timers,
@@ -136,7 +139,7 @@ test('starting a round deals roles, hides the true value from public data, and w
   for (const uid of pub.turnOrder) assert.equal(pub.positions[uid].passLeft, 2);
 
   const hostRec = h.host();
-  assert.ok([100, 120].includes(hostRec.trueValue));
+  assert.ok([100, 130].includes(hostRec.trueValue));
   assert.ok(hostRec.informed.length >= 1 && hostRec.informed.length <= 3);
 
   // private cards

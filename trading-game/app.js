@@ -5,6 +5,7 @@ import * as E from './engine.js';
 import { createReferee } from './referee.js';
 import { createLocalDb } from './localdb.js';
 import { runPractice, dummyPlayers, PRACTICE_SETTINGS } from './practice.js';
+import { runBotMM, botPlayer } from './botmm.js';
 import { firebaseConfig } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -46,9 +47,10 @@ const S = {
   uid: null, code: null, name: null, mode: null,   // mode: 'player' | 'host' | 'board'
   meta: null, players: {}, pub: {}, priv: null, pending: null, host: null, orders: {}, pendingAll: {},
   offset: 0, connected: true, view: null,
-  unsubs: [], referee: null,
+  unsubs: [], referee: null, bot: null,
   choice: null, sentTurn: null, lastNoticeTs: null,
   mmFormRound: null, settingsRound: null, hostPicks: new Set(),
+  hostPrivate: false, // host screen: false = safe to project (no roles, no true value); true = show them
 };
 let app, auth, rtdb;
 let io = null; // data access layer: Firebase in a real room, an in-memory store in practice mode
@@ -220,8 +222,19 @@ function enterRoom(code, mode) {
     if (mode === 'host') {
       io.onDisconnectSet(`${base}/meta/hostOnline`, false);
       io.update(`${base}/meta`, { hostOnline: true }).catch(console.error);
+      // the computer market maker (if the host added one) quotes from this tab too
+      S.bot = runBotMM({ io, code, onError: err => { console.error(err); toast(`Computer MM error: ${err.message}`, 'error'); } });
     }
   }
+}
+
+async function toggleBot() {
+  $('#hostErr').textContent = '';
+  const has = !!S.players[E.BOT_MM_UID];
+  try {
+    if (has) await S.referee.removePlayer(E.BOT_MM_UID);
+    else await io.set(`rooms/${S.code}/players/${E.BOT_MM_UID}`, botPlayer(io.ts()));
+  } catch (err) { $('#hostErr').textContent = err.message; }
 }
 
 // ---------- practice mode (no Firebase: everything runs in this tab) ----------
@@ -253,6 +266,7 @@ function leave() {
   for (const u of S.unsubs) { try { u(); } catch { /* ignore */ } }
   S.unsubs = [];
   if (S.referee) { S.referee.destroy(); S.referee = null; }
+  if (S.bot) { S.bot.stop(); S.bot = null; }
   if (S.mode === 'player' && S.code) {
     io.update(`rooms/${S.code}/players/${S.uid}`, { online: false }).catch(() => {});
     LS.del('tg.room');
@@ -261,6 +275,7 @@ function leave() {
   if (S.mode === 'board') { history.replaceState(null, '', location.pathname); }
   Object.assign(S, { code: null, mode: null, meta: null, players: {}, pub: {}, priv: null, pending: null, host: null, choice: null, sentTurn: null, lastNoticeTs: null, mmFormRound: null, settingsRound: null });
   S.hostPicks = new Set();
+  S.hostPrivate = false;
   $('#session').hidden = true;
   showView('landing');
 }
@@ -324,6 +339,7 @@ function bindStatic() {
 
   // host
   $('#btnStart').addEventListener('click', startRound);
+  $('#btnBot').addEventListener('click', toggleBot);
   $('#hostActions').addEventListener('click', ev => {
     const b = ev.target.closest('button[data-act]'); if (!b) return;
     hostAction(b.dataset.act);
@@ -406,9 +422,17 @@ async function startRound() {
   const s = readSettingsForm();
   const players = Object.keys(S.players).filter(u => u !== S.uid);
   if (players.length < 2) return ($('#hostErr').textContent = 'You need at least two players before starting.');
-  const fixedMMs = [...S.hostPicks].filter(u => players.includes(u));
-  if (fixedMMs.length > s.numMM) return ($('#hostErr').textContent = `You ticked ${fixedMMs.length} market makers but the settings allow ${s.numMM}.`);
+  const hasBot = players.includes(E.BOT_MM_UID);
+  const picks = [...S.hostPicks].filter(u => players.includes(u) && u !== E.BOT_MM_UID);
+  // the computer market maker always takes one of the market-maker seats
+  const fixedMMs = hasBot ? [E.BOT_MM_UID, ...picks] : picks;
+  if (fixedMMs.length > s.numMM) {
+    return ($('#hostErr').textContent = hasBot
+      ? `You ticked ${picks.length} market maker${picks.length === 1 ? '' : 's'} plus the computer, but the settings allow ${s.numMM}.`
+      : `You ticked ${picks.length} market makers but the settings allow ${s.numMM}.`);
+  }
   $('#btnStart').disabled = true;
+  S.hostPrivate = false; // every game starts in the projectable view
   try { await S.referee.startRound({ fixedMMs, settings: s }); S.hostPicks = new Set(); }
   catch (err) { $('#hostErr').textContent = err.message; }
   finally { $('#btnStart').disabled = false; }
@@ -424,6 +448,7 @@ async function hostAction(act) {
       case 'end': if (confirm('End the game now? No more turns will be played.')) return await S.referee.endRound(); return;
       case 'reveal': return await S.referee.reveal();
       case 'newround': return await S.referee.newRound();
+      case 'private': S.hostPrivate = !S.hostPrivate; return render();
       case 'csv': return downloadCsv();
       case 'board': return window.open(`${location.pathname}?board=${S.code}`, '_blank');
     }
@@ -563,7 +588,7 @@ function bookHtml(uid, isMM) {
     <div class="book-title">P&amp;L when settled at the true value</div>
     <div class="book">
       <div class="stat"><div class="k">If the stock is $100</div><div class="v ${cls(pnl.at100)}">${signed(pnl.at100)}</div></div>
-      <div class="stat"><div class="k">If the stock is $120</div><div class="v ${cls(pnl.at120)}">${signed(pnl.at120)}</div></div>
+      <div class="stat"><div class="k">If the stock is $130</div><div class="v ${cls(pnl.at130)}">${signed(pnl.at130)}</div></div>
     </div>
   </div>`;
 }
@@ -576,21 +601,25 @@ function roleCardHtml(role, trueValue) {
     : rg.min === rg.max ? ` Exactly <b>${rg.min}</b> of the ${nTr} traders ${rg.min === 1 ? 'is' : 'are'} informed.`
     : ` Between <b>${rg.min}</b> and <b>${rg.max}</b> of the ${nTr} traders are informed; the exact number was drawn at random.`;
   if (role === 'informed') {
-    const tip = trueValue === 120
-      ? 'You want to build a large long position, buying at prices as low as you can. Trade so the price does not trend toward $120 too soon.'
+    const tip = trueValue === 130
+      ? 'You want to build a large long position, buying at prices as low as you can. Trade so the price does not trend toward $130 too soon.'
       : 'You want to build a large short position, selling at prices as high as you can. Trade so the price does not trend toward $100 too soon.';
-    return `<div class="role-name">Role: Informed trader</div><p>You know the answer: the stock is worth <span class="value">${money(trueValue)}</span>.</p><p class="small muted">Keep it to yourself. Everyone else only knows it is 50/50 between $100 and $120.${told}</p><p class="small"><b>Tip:</b> ${tip}</p>`;
+    return `<div class="role-head"><div class="role-name">Role: Informed trader</div><p>You know the answer: the stock is worth <span class="value">${money(trueValue)}</span>.</p><p class="small muted">Keep it to yourself. Everyone else only knows it is 50/50 between $100 and $130.${told}</p></div>
+      <div class="tips"><p class="small"><b>Tip:</b> ${tip}</p></div>`;
   }
   if (role === 'noise') {
-    return `<div class="role-name">Role: Uninformed trader</div><p>The stock is worth <b>$100</b> or <b>$120</b>, 50/50. Fair value is $110.</p><p class="small muted">Some traders know the answer.${told}</p>
-      <p class="small"><b>Tip:</b> You don't know the value, but you can learn it by watching how others trade. Informed traders have to trade to profit, so steady buying points to $120 and steady selling points to $100.</p>
-      <p class="small">While you're unsure, trade small or pass. Once you think you know, lean with it. Every trade costs you the spread, so don't trade just to trade.</p>`;
+    return `<div class="role-head"><div class="role-name">Role: Uninformed trader</div><p>The stock is worth <b>$100</b> or <b>$130</b>, 50/50. Fair value is $115.</p><p class="small muted">Some traders know the answer.${told}</p></div>
+      <div class="tips">
+      <p class="small"><b>Tip:</b> You don't know the value, but you can learn it by watching how others trade. Informed traders have to trade to profit, so steady buying points to $130 and steady selling points to $100.</p>
+      <p class="small">While you're unsure, trade small or pass. Once you think you know, lean with it. Every trade costs you the spread, so don't trade just to trade.</p>
+      </div>`;
   }
-  return `<div class="role-name">Role: Market maker</div><p>Keep a bid and an ask posted, no more than <b>${money(s.maxSpread)}</b> apart. You take the other side of every trade at your quoted price.</p><p class="small muted">Quotes are frozen while a trader decides. Change your pending quote any time; it goes live when the quote window closes.${told}</p>
-    <p class="small" style="margin-bottom:2px"><b>Tips:</b></p>
-    <p class="small" style="margin-top:0"><b>When your position is long:</b> move both quotes down, to encourage others to buy from you and discourage selling to you.</p>
+  return `<div class="role-head"><div class="role-name">Role: Market maker</div><p>Keep a bid and an ask posted, no more than <b>${money(s.maxSpread)}</b> apart. You take the other side of every trade at your quoted price.</p><p class="small muted">Quotes are frozen while a trader decides. Change your pending quote any time; it goes live when the quote window closes.${told}</p></div>
+    <div class="tips">
+    <p class="small"><b>When your position is long:</b> move both quotes down, to encourage others to buy from you and discourage selling to you.</p>
     <p class="small"><b>When your position is short:</b> move both quotes up, to encourage others to sell to you and discourage buying from you.</p>
-    <p class="small"><b>When the flow leans one way:</b> shift your quotes in that direction and consider widening the spread. The informed traders are probably on that side.</p>`;
+    <p class="small"><b>When the flow leans one way:</b> shift your quotes in that direction and consider widening the spread. The informed traders are probably on that side.</p>
+    </div>`;
 }
 
 // ---- player screens ----
@@ -617,7 +646,7 @@ function renderWait() {
 function renderTrader() {
   showView('trader');
   const role = S.priv.role;
-  $('#trRole').className = `card role-card ${role}`;
+  $('#trRole').className = `card role-card top ${role}`;
   $('#trRole').innerHTML = roleCardHtml(role, S.priv.trueValue);
   $('#trTurn').innerHTML = bannerHtml(S.uid);
   $('#trQuotes').innerHTML = quotesHtml(S.uid);
@@ -675,7 +704,8 @@ function renderMM() {
   // pre-fill the inputs once per round so typing is never overwritten
   if (S.mmFormRound !== S.meta.round) {
     S.mmFormRound = S.meta.round;
-    const src = pend || live || { bid: 110 - Math.min(2, s.maxSpread / 2), ask: 110 + Math.min(2, s.maxSpread / 2) };
+    const fair = (E.VALUES[0] + E.VALUES[1]) / 2;
+    const src = pend || live || { bid: fair - Math.min(2, s.maxSpread / 2), ask: fair + Math.min(2, s.maxSpread / 2) };
     $('#mmBid').value = src.bid; $('#mmAsk').value = src.ask;
     $('#mmMsg').textContent = '';
   }
@@ -698,9 +728,14 @@ function renderHost() {
   showView('host');
   const phase = S.meta.phase;
   $('#hostCode').textContent = S.code;
-  $('#hostPhase').textContent = `Game ${S.meta.round || 1} · ${phaseLabel(phase)}`;
+  const inLobbyOrReveal = phase === E.PHASES.LOBBY || phase === E.PHASES.REVEAL;
+  const priv = S.hostPrivate && !inLobbyOrReveal;
+  $('#hostPhase').textContent = `Game ${S.meta.round || 1} · ${phaseLabel(phase)}${priv ? ' · PRIVATE VIEW' : ''}`;
+  $('#hostPhase').classList.toggle('private', priv);
 
   const acts = [];
+  // roles and the true value stay hidden until the host asks, so the screen can be projected
+  if (!inLobbyOrReveal) acts.push(['private', S.hostPrivate ? 'Hide roles' : 'Show roles (private)', S.hostPrivate ? 'danger' : '']);
   if ([E.PHASES.QUOTING, E.PHASES.TRADING, E.PHASES.WINDOW].includes(phase)) acts.push(['pause', 'Pause']);
   if (phase === E.PHASES.PAUSED) acts.push(['resume', 'Resume']);
   if (phase === E.PHASES.TRADING) acts.push(['skip', 'Skip turn']);
@@ -721,8 +756,16 @@ function renderHost() {
     const players = Object.entries(S.players).filter(([u]) => u !== S.uid);
     $('#hostPlayerCount').textContent = players.length ? `(${players.length})` : '';
     const hist = S.pub.mmHistory || {};
+    const hasBot = !!S.players[E.BOT_MM_UID];
+    $('#btnBot').textContent = hasBot ? 'Remove the computer market maker' : 'Add a computer market maker';
     $('#hostPlayers').innerHTML = players.length
-      ? players.sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([u, p]) => `<div class="row">
+      ? players.sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([u, p]) => u === E.BOT_MM_UID
+        ? `<div class="row">
+          <span class="dot on" title="computer"></span>
+          <span class="name">${esc(p.name)} <span class="tiny muted">(computer, always a market maker)</span></span>
+          <span class="small muted">Market maker</span>
+          <button class="btn small" data-remove="${esc(u)}" title="Remove">×</button></div>`
+        : `<div class="row">
           <span class="dot ${p.online ? 'on' : ''}" title="${p.online ? 'online' : 'offline'}"></span>
           <span class="name">${esc(p.name)} ${hist[u] ? '<span class="tiny muted">(made markets before)</span>' : ''}</span>
           <label class="small"><input type="checkbox" data-pick="${esc(u)}" ${S.hostPicks.has(u) ? 'checked' : ''}> Market maker</label>
@@ -735,9 +778,9 @@ function renderHost() {
   $('#hostQuotes').innerHTML = quotesHtml(null);
   $('#hostTally').innerHTML = tallyHtml();
   const z = E.sumPnl(S.pub.positions || {});
-  const ok = z.at100 === 0 && z.at120 === 0;
+  const ok = z.at100 === 0 && z.at130 === 0;
   $('#hostZero').className = `small zero ${ok ? 'ok' : 'bad'}`;
-  $('#hostZero').textContent = ok ? 'Zero-sum check: both P&L columns sum to $0.' : `Zero-sum check FAILED: ${signed(z.at100)} / ${signed(z.at120)}.`;
+  $('#hostZero').textContent = ok ? 'Zero-sum check: both P&L columns sum to $0.' : `Zero-sum check FAILED: ${signed(z.at100)} / ${signed(z.at130)}.`;
   drawChart($('#hostChart'), tapeArr(), chartSecrets());
   $('#hostTape').innerHTML = tapeHtml(200);
   if (phase === E.PHASES.REVEAL) $('#hostReveal').innerHTML = revealHtml(S.pub.reveal, { host: true });
@@ -757,17 +800,36 @@ function tallyHtml() {
   const order = S.pub.turnOrder || [];
   const uids = [...mmUids(), ...order];
   const roleName = { mm: 'Market maker', informed: 'Informed', noise: 'Noise' };
+  const dot = u => `<span class="dot ${S.players[u]?.online ? 'on' : ''}"></span>`;
+
+  // Projectable view: who is in the game and whose turn it is, nothing else. Positions,
+  // P&L, trader roles and the true value only appear in the private view.
+  if (!S.hostPrivate) {
+    const rows = uids.map(u => {
+      const isMM = !!S.pub.marketMakers?.[u];
+      const label = isMM ? `Market maker${u === E.BOT_MM_UID ? ' (computer)' : ''}` : 'Trader';
+      return `<tr class="${u === cur ? 'turn' : ''}"><td>${esc(nameOf(u))} ${dot(u)}</td><td class="role">${label}</td></tr>`;
+    }).join('');
+    return `<table class="tally"><thead><tr><th>Player</th><th>Role</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="tiny muted">Positions, P&amp;L, trader roles and the true value are hidden, so this screen is safe to project. Click <b>Show roles (private)</b> to see them.</p>`;
+  }
+
   const rows = uids.map(u => {
     const pos = S.pub.positions?.[u] || { shares: 0, cash: 0, passLeft: 0 };
     const p = E.pnlBoth(pos);
     const r = roles[u];
-    return `<tr class="${u === cur ? 'turn' : ''}"><td>${esc(nameOf(u))} <span class="dot ${S.players[u]?.online ? 'on' : ''}"></span></td>
-      <td class="role">${roleName[r] || '—'}${r === 'informed' ? ` (${money(S.host?.trueValue)})` : ''}</td>
+    let roleText = `${roleName[r] || '—'}${r === 'informed' ? ` (${money(S.host?.trueValue)})` : ''}`;
+    if (u === E.BOT_MM_UID) {
+      const b = S.bot?.belief();
+      roleText += b ? ` <span class="tiny muted">(computer: P($130) ${Math.round(b.p * 100)}%, assumes ${Math.round(b.mu * 100)}% informed)</span>` : ' <span class="tiny muted">(computer)</span>';
+    }
+    return `<tr class="${u === cur ? 'turn' : ''}"><td>${esc(nameOf(u))} ${dot(u)}</td>
+      <td class="role">${roleText}</td>
       <td class="num">${pos.shares}</td><td class="num">${signed(pos.cash)}</td><td class="num">${r === 'mm' ? '—' : pos.passLeft ?? 0}</td>
-      <td class="num ${cls(p.at100)}">${signed(p.at100)}</td><td class="num ${cls(p.at120)}">${signed(p.at120)}</td></tr>`;
+      <td class="num ${cls(p.at100)}">${signed(p.at100)}</td><td class="num ${cls(p.at130)}">${signed(p.at130)}</td></tr>`;
   }).join('');
-  return `<table class="tally"><thead><tr><th>Player</th><th>Role (host only)</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Passes</th><th class="num">If $100</th><th class="num">If $120</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="tiny muted">True value this game: <b>${money(S.host?.trueValue)}</b>. Only you can see this column and this line.</p>`;
+  return `<table class="tally"><thead><tr><th>Player</th><th>Role (host only)</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Passes</th><th class="num">If $100</th><th class="num">If $130</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="tiny muted">True value this game: <b>${money(S.host?.trueValue)}</b>. Only you can see this table and this line. Click <b>Hide roles</b> before projecting.</p>`;
 }
 
 // ---- board ----
@@ -814,7 +876,8 @@ function drawChart(svg, tape, opts = {}) {
   const n = tape.length;
   if (!n) { svg.innerHTML = `<text class="empty" x="${W / 2}" y="${H / 2}" text-anchor="middle">No trades yet</text>`; return; }
   const informed = opts.informed || new Set();
-  const vals = [99, 121];
+  const [vLo, vHi] = E.VALUES;
+  const vals = [vLo - 1, vHi + 1];
   for (const e of tape) { if (e.bestBid != null) vals.push(e.bestBid - 1); if (e.bestAsk != null) vals.push(e.bestAsk + 1); if (e.price != null) vals.push(e.price); }
   if (opts.trueValue != null) vals.push(opts.trueValue - 2, opts.trueValue + 2);
   const lo = Math.min(...vals), hi = Math.max(...vals);
@@ -824,6 +887,7 @@ function drawChart(svg, tape, opts = {}) {
   const f = v => v.toFixed(1);
   let out = '';
 
+  // (gridlines are drawn after the band so they stay visible through it)
   // bid-to-ask band and midpoint step line
   const quoted = tape.map((e, i) => ({ e, i })).filter(({ e }) => e.bestBid != null && e.bestAsk != null);
   if (quoted.length) {
@@ -834,8 +898,12 @@ function drawChart(svg, tape, opts = {}) {
     out += `<polyline class="midline" points="${mid}"/>`;
   }
 
-  // y axis labels (no gridlines, like the reference figure)
-  for (const v of [100, 110, 120]) if (v >= lo && v <= hi) out += `<text x="${L - 10}" y="${f(y(v) + 4)}" text-anchor="end">$${v}</text>`;
+  // gridlines every $5 with a label; the two possible values get a solid, darker line
+  for (let v = Math.ceil(lo / 5) * 5; v <= hi; v += 5) {
+    const isValue = v === vLo || v === vHi;
+    out += `<line class="grid ${isValue ? 'value' : ''}" x1="${L}" x2="${W - R}" y1="${f(y(v))}" y2="${f(y(v))}"/>`;
+    out += `<text class="${isValue ? 'value' : ''}" x="${L - 10}" y="${f(y(v) + 4)}" text-anchor="end">$${v}</text>`;
+  }
 
   // true value, when the viewer is allowed to know it
   if (opts.trueValue != null) {
@@ -872,7 +940,7 @@ function drawChart(svg, tape, opts = {}) {
 
 /** Who is known to be informed, and the true value, for the current viewer. */
 function chartSecrets() {
-  if (S.mode === 'host' && S.host?.roles) {
+  if (S.mode === 'host' && S.hostPrivate && S.host?.roles) {
     const roles = S.host.roles;
     return { informed: new Set(Object.keys(roles).filter(u => roles[u] === 'informed')), trueValue: S.host.trueValue };
   }

@@ -108,7 +108,8 @@ export function runPractice({ db, referee, code, youUid, role, settings = {}, rn
     const room = db.read(base);
     if (room?.meta?.phase !== E.PHASES.QUOTING || room.requests?.pending?.[uid]) return;
     const half = Math.min(i % 2 === 0 ? 2 : 3, Math.floor(s.maxSpread / 2));
-    db.set(`${base}/requests/pending/${uid}`, { bid: 110 - half, ask: 110 + half, ts: ts() });
+    const fair = (E.VALUES[0] + E.VALUES[1]) / 2;
+    db.set(`${base}/requests/pending/${uid}`, { bid: fair - half, ask: fair + half, ts: ts() });
   }
 
   function placeOrder(uid, turnNo) {

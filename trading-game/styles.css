@@ -160,6 +160,13 @@ label.check input { margin: 0; }
 .role-card.mm { border-left-color: var(--accent); }
 .role-card .role-name { font-family: var(--font-serif); font-size: 1.35rem; }
 .role-card .value { font-size: 1.6rem; font-weight: 700; }
+/* Full-width role card above the trading screen: the role on the left, the tips flowing
+   in columns on the right, so it takes a few lines instead of a whole side column. */
+.role-card.top { display: grid; grid-template-columns: minmax(240px, 2fr) 3fr; gap: 4px 28px; align-items: start; margin-bottom: 14px; padding: 12px 16px; }
+.role-card.top .role-head p { margin: 6px 0 0; }
+.role-card.top .tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0 20px; }
+.role-card.top .tips p { margin: 6px 0 0; }
+@media (max-width: 860px) { .role-card.top { grid-template-columns: 1fr; } }
 
 /* turn banner */
 .turn-banner { padding: 10px 12px; border-radius: 4px; background: var(--tint); margin-bottom: 12px; }
@@ -234,6 +241,9 @@ td.best::after { content: " ●"; font-size: .6em; vertical-align: middle; }
 .chart { width: 100%; height: auto; display: block; }
 .chart text { fill: var(--muted); font-size: 12px; }
 .chart .band { fill: var(--line); opacity: .7; }
+.chart .grid { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; opacity: .55; }
+.chart .grid.value { stroke: var(--fg); stroke-width: 1.5; stroke-dasharray: none; opacity: .8; }
+.chart text.value { fill: var(--fg); font-weight: 600; }
 .chart .midline { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .8; }
 .chart .tri { stroke-width: 2; stroke-linejoin: round; }
 .chart .tri.buy { stroke: var(--buy); }
@@ -250,6 +260,7 @@ td.best::after { content: " ●"; font-size: .6em; vertical-align: middle; }
 .roomcode { font-size: 1.1rem; }
 .roomcode b { font-size: 1.6rem; letter-spacing: .2em; font-family: var(--font-serif); }
 .phase { padding: 4px 10px; border-radius: 999px; background: var(--tint); font-size: .85rem; text-transform: capitalize; }
+.phase.private { background: var(--warn-bg); border: 1px solid var(--warn); font-weight: 600; }
 .host-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .player-list .row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .player-list .row .name { flex: 1; }

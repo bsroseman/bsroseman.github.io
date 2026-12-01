@@ -68,8 +68,8 @@
 
         <details class="card rules">
           <summary>How the game works</summary>
-          <p>A stock is worth either <b>$100</b> or <b>$120</b>, decided by a coin flip, so the fair starting price is
-            $110. The game is zero-sum.</p>
+          <p>A stock is worth either <b>$100</b> or <b>$130</b>, decided by a coin flip, so the fair starting price is
+            $115. The game is zero-sum.</p>
           <ul>
             <li><b>Market makers</b> (usually two) always show a bid and an ask no more than $6 apart and take the other
               side of every trade.</li>
@@ -81,7 +81,7 @@
             <li>Quotes freeze during a trader's turn. After each trade there is a short quote window, then market
               makers' pending quotes go live and the next trader is up.</li>
             <li>Because the true value is unknown, P&amp;L is shown in two columns: what you would make if the stock is
-              $100 and if it is $120. At the reveal everyone is ranked within their role.</li>
+              $100 and if it is $130. At the reveal everyone is ranked within their role.</li>
           </ul>
         </details>
       </section>
@@ -97,6 +97,7 @@
 
       <!-- ============ trader ============ -->
       <section data-view="trader" hidden>
+        <div class="card role-card top" id="trRole"></div>
         <div class="grid-main">
           <div class="col">
             <div class="card trade">
@@ -107,7 +108,10 @@
             </div>
           </div>
           <aside class="col">
-            <div class="card role-card" id="trRole"></div>
+            <div class="card">
+              <h2>Tape</h2>
+              <div class="tape" id="trTape"></div>
+            </div>
           </aside>
         </div>
         <div class="card chart-card">
@@ -121,15 +125,11 @@
               <h2>Your book</h2>
               <div id="trBook"></div>
             </div>
-            <div class="card">
-              <h2>Your trades</h2>
-              <div class="tape" id="trTrades"></div>
-            </div>
           </div>
           <aside class="col">
             <div class="card">
-              <h2>Tape</h2>
-              <div class="tape" id="trTape"></div>
+              <h2>Your trades</h2>
+              <div class="tape" id="trTrades"></div>
             </div>
           </aside>
         </div>
@@ -137,6 +137,7 @@
 
       <!-- ============ market maker ============ -->
       <section data-view="mm" hidden>
+        <div class="card role-card mm top" id="mmRole"></div>
         <div class="grid-main">
           <div class="col">
             <div class="card trade">
@@ -163,7 +164,10 @@
             </div>
           </div>
           <aside class="col">
-            <div class="card role-card mm" id="mmRole"></div>
+            <div class="card">
+              <h2>Tape</h2>
+              <div class="tape" id="mmTape"></div>
+            </div>
           </aside>
         </div>
         <div class="card chart-card">
@@ -177,15 +181,11 @@
               <h2>Your book</h2>
               <div id="mmBook"></div>
             </div>
-            <div class="card">
-              <h2>Your trades</h2>
-              <div class="tape" id="mmTrades"></div>
-            </div>
           </div>
           <aside class="col">
             <div class="card">
-              <h2>Tape</h2>
-              <div class="tape" id="mmTape"></div>
+              <h2>Your trades</h2>
+              <div class="tape" id="mmTrades"></div>
             </div>
           </aside>
         </div>
@@ -208,6 +208,11 @@
                 box next to anyone you want as a market maker; otherwise they are drawn at random, favouring students
                 who have not made markets yet.</p>
               <div class="player-list" id="hostPlayers"></div>
+              <p style="margin-top:12px"><button class="btn small" id="btnBot" type="button">Add a computer market
+                  maker</button></p>
+              <p class="muted tiny">The computer market maker quotes like the textbook risk-neutral dealer: it
+                updates its belief about the value after every trade and posts the bid and ask at which it expects
+                to break even. It sees only what the students see.</p>
             </div>
             <div class="card">
               <h2>Settings</h2>

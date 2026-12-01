@@ -2,7 +2,12 @@
 // Everything here is deterministic given its inputs, so it can be unit-tested
 // (see tests/engine.test.js) and reused by the host referee and the player screens.
 
-export const VALUES = [100, 120];
+export const VALUES = [100, 130];
+
+// The optional computer market maker. It joins the room as a player under this uid
+// and is always dealt the market-maker role (see botmm.js for how it quotes).
+export const BOT_MM_UID = 'cpu-mm';
+export const BOT_MM_NAME = 'Computer MM';
 
 export const DEFAULT_SETTINGS = Object.freeze({
   laps: 6,
@@ -129,14 +134,14 @@ export function pnlAt(pos, value) {
 }
 
 export function pnlBoth(pos) {
-  return { at100: pnlAt(pos, 100), at120: pnlAt(pos, 120) };
+  return { at100: pnlAt(pos, 100), at130: pnlAt(pos, 130) };
 }
 
 /** Sum of P&L across all positions; must be zero in both columns because the game is zero-sum. */
 export function sumPnl(positions = {}) {
-  let at100 = 0, at120 = 0;
-  for (const p of Object.values(positions)) { at100 += pnlAt(p, 100); at120 += pnlAt(p, 120); }
-  return { at100: Number(at100.toFixed(6)), at120: Number(at120.toFixed(6)) };
+  let at100 = 0, at130 = 0;
+  for (const p of Object.values(positions)) { at100 += pnlAt(p, 100); at130 += pnlAt(p, 130); }
+  return { at100: Number(at100.toFixed(6)), at130: Number(at130.toFixed(6)) };
 }
 
 /**
@@ -239,6 +244,60 @@ export function shuffle(arr, rng = Math.random) {
     const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
   }
   return a;
+}
+
+// ---------- risk-neutral (Bayesian) market maker ----------
+// The textbook market maker: it holds a belief p = P(value is the high one), updates it
+// after every trade assuming a share `mu` of the traders are informed, and quotes
+// ask = E[value | the next order is a buy] and bid = E[value | the next order is a sell].
+// Those quotes earn zero expected profit, which is what makes them the benchmark.
+
+/** Probability that the next order is a buy, given the value is high or low. */
+function buyProb(mu, high) {
+  return high ? mu + (1 - mu) / 2 : (1 - mu) / 2;
+}
+
+/** Posterior P(high) after seeing one order of the given side. Passes and skips leave it unchanged. */
+export function updateBelief(p, side, mu) {
+  if (side !== 'buy' && side !== 'sell') return p;
+  const lH = side === 'buy' ? buyProb(mu, true) : 1 - buyProb(mu, true);
+  const lL = side === 'buy' ? buyProb(mu, false) : 1 - buyProb(mu, false);
+  const num = p * lH, den = num + (1 - p) * lL;
+  return den > 0 ? num / den : p;
+}
+
+/** Run the belief forward over the tape (object or array of entries) from a prior p0. */
+export function beliefFromTape(tape, mu, p0 = 0.5) {
+  const entries = (Array.isArray(tape) ? tape : Object.values(tape || {}))
+    .slice().sort((a, b) => (a.turnNo - b.turnNo) || (a.ts - b.ts));
+  return entries.reduce((p, e) => updateBelief(p, e.side, mu), p0);
+}
+
+/** Expected share of informed traders, from the public informed range and the number of traders. */
+export function informedShare(informedRange, numTraders) {
+  if (!informedRange || !numTraders) return 0;
+  const mid = ((informedRange.min || 0) + (informedRange.max || 0)) / 2;
+  return Math.min(0.95, Math.max(0, mid / numTraders));
+}
+
+/**
+ * Zero-expected-profit quote for belief p and informed share mu. The ask is rounded up and
+ * the bid down to the price step, the spread is at least one step and at most maxSpread
+ * (shrunk around the expected value when it would be wider).
+ */
+export function riskNeutralQuote(p, mu, settings = DEFAULT_SETTINGS) {
+  const [lo, hi] = VALUES;
+  const step = settings.priceStep || 1;
+  const ev = q => lo + (hi - lo) * q;
+  let ask = Math.ceil(ev(updateBelief(p, 'buy', mu)) / step - 1e-9) * step;
+  let bid = Math.floor(ev(updateBelief(p, 'sell', mu)) / step + 1e-9) * step;
+  if (ask - bid > settings.maxSpread + 1e-9) {
+    const mid = ev(p);
+    bid = roundToStep(mid - settings.maxSpread / 2, step);
+    ask = roundToStep(bid + settings.maxSpread, step);
+  }
+  if (ask <= bid) ask = roundToStep(bid + step, step);
+  return { bid: roundToStep(bid, step), ask: roundToStep(ask, step) };
 }
 
 /**

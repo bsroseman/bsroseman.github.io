@@ -31,7 +31,7 @@ function world(role, seed = 3) {
   db.subscribe(`${base}/host`, v => ref.sync({ host: v }));
   db.subscribe(`${base}/requests/orders`, v => ref.sync({ orders: v || {} }));
   db.subscribe(`${base}/requests/pending`, v => ref.sync({ pending: v || {} }));
-  db.subscribe(`${base}/public/positions`, pos => { if (pos) assert.deepEqual(sumPnl(pos), { at100: 0, at120: 0 }, 'zero-sum'); });
+  db.subscribe(`${base}/public/positions`, pos => { if (pos) assert.deepEqual(sumPnl(pos), { at100: 0, at130: 0 }, 'zero-sum'); });
   const practice = runPractice({ db, referee: ref, code, youUid: 'you', role, rng: seeded(seed + 1), schedule, cancel });
 
   const w = {
@@ -191,13 +191,13 @@ test('dummy traders lean on their information: informed towards the value, noise
   const fill = (turnNo, side) => ({ turnNo, ts: turnNo, side });
 
   // informed: value above the midpoint -> buy 80%, sell 20%; below -> the reverse
-  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng: follow }), 'buy');
-  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng: against }), 'sell');
-  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, rng: follow }), 'sell');
-  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, rng: against }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 130, mid: 115, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 130, mid: 115, rng: against }), 'sell');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 115, rng: follow }), 'sell');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 115, rng: against }), 'buy');
   // quotes already at the value: no edge, so a coin flip
-  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 120, rng: follow }), 'buy');
-  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 120, rng: against }), 'sell');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 130, mid: 130, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 130, mid: 130, rng: against }), 'sell');
 
   // noise: the last three fills decide the lean; passes do not count
   const tape = { a: fill(1, 'sell'), b: fill(2, 'buy'), c: fill(3, 'pass'), d: fill(4, 'buy'), e: fill(5, 'sell'), f: fill(6, 'buy') };
@@ -212,13 +212,13 @@ test('dummy traders lean on their information: informed towards the value, noise
   assert.equal(chooseSide({ role: 'noise', tape: undefined, rng: follow }), 'buy');
 
   // the noise rule ignores the value, the informed rule ignores the tape
-  assert.equal(chooseSide({ role: 'noise', trueValue: 100, mid: 110, tape, rng: follow }), 'buy');
-  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, tape, rng: follow }), 'sell');
+  assert.equal(chooseSide({ role: 'noise', trueValue: 100, mid: 115, tape, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 115, tape, rng: follow }), 'sell');
 
   // over many draws the follow rate is about 80%
   const rng = seeded(42);
   let buys = 0;
-  for (let i = 0; i < 2000; i++) if (chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng }) === 'buy') buys++;
+  for (let i = 0; i < 2000; i++) if (chooseSide({ role: 'informed', trueValue: 130, mid: 115, rng }) === 'buy') buys++;
   assert.ok(buys > 1500 && buys < 1700, `expected roughly 1600 buys in 2000, got ${buys}`);
 });
 

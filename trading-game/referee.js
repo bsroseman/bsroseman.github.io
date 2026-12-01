@@ -273,15 +273,20 @@ export function createReferee({ hostUid, db, schedule = setTimeout, cancel = cle
   function newRound() {
     return enqueue(async () => {
       requirePhase(E.PHASES.REVEAL, E.PHASES.ENDED);
-      await db.update({
+      const updates = {
         'meta/phase': E.PHASES.LOBBY,
         'meta/resumePhase': null,
         'meta/round': (m.meta?.round || 1) + 1,
         'public': { mmHistory: m.pub?.mmHistory || null },
-        'private': null,
         'host': null,
         'requests': null,
-      });
+      };
+      // The security rules let the host write private/<uid>, not the private node itself,
+      // so the role cards are cleared one player at a time (everyone who was dealt a role
+      // this round, plus anyone still in the room).
+      const uids = new Set([...Object.keys(m.host?.roles || {}), ...Object.keys(m.players || {})]);
+      for (const u of uids) updates[`private/${u}`] = null;
+      await db.update(updates);
     });
   }
 

@@ -79,10 +79,10 @@ test('P&L columns match the Excel scorecard formula cash + position x value', ()
   // Buy 2 @ 112, sell 1 @ 109  ->  shares +1, cash -224 + 109 = -115
   const pos = { shares: 1, cash: -115 };
   assert.equal(pnlAt(pos, 100), -15);
-  assert.equal(pnlAt(pos, 120), 5);
-  assert.deepEqual(pnlBoth(pos), { at100: -15, at120: 5 });
+  assert.equal(pnlAt(pos, 130), 15);
+  assert.deepEqual(pnlBoth(pos), { at100: -15, at130: 15 });
   // short position
-  assert.deepEqual(pnlBoth({ shares: -3, cash: 327 }), { at100: 27, at120: -33 });
+  assert.deepEqual(pnlBoth({ shares: -3, cash: 327 }), { at100: 27, at130: -63 });
 });
 
 test('applyFill moves shares and cash in opposite directions for trader and market maker', () => {
@@ -106,7 +106,7 @@ test('zero-sum: P&L columns sum to zero after a random sequence of fills', () =>
       side: rng() < 0.5 ? 'buy' : 'sell', qty: 1 + Math.floor(rng() * 3), price: 100 + Math.floor(rng() * 21),
     };
     pos = applyFill(pos, fill);
-    assert.deepEqual(sumPnl(pos), { at100: 0, at120: 0 }, `after fill ${i}`);
+    assert.deepEqual(sumPnl(pos), { at100: 0, at130: 0 }, `after fill ${i}`);
   }
 });
 
@@ -204,7 +204,7 @@ test('dealRoles respects counts, hides nothing from the host, and prefers fresh 
   assert.equal(d.marketMakers.length, 2);
   assert.equal(d.traders.length, 7);
   assert.equal(d.informed.length, 2);
-  assert.ok([100, 120].includes(d.trueValue));
+  assert.ok([100, 130].includes(d.trueValue));
   assert.equal(Object.keys(d.roles).length, 9);
   for (const u of d.marketMakers) assert.equal(d.roles[u], 'mm');
   for (const u of d.informed) assert.equal(d.roles[u], 'informed');
@@ -248,17 +248,17 @@ test('buildResults ranks within role with shared ranks for ties', () => {
   const players = { m1: { name: 'Ann' }, m2: { name: 'Bo' }, i1: { name: 'Cy' }, n1: { name: 'Di' }, n2: { name: 'Ed' }, n3: { name: 'Flo' } };
   const roles = { m1: 'mm', m2: 'mm', i1: 'informed', n1: 'noise', n2: 'noise', n3: 'noise' };
   const positions = {
-    m1: { shares: -2, cash: 230 }, m2: { shares: 1, cash: -105 },
+    m1: { shares: -2, cash: 240 }, m2: { shares: 1, cash: -105 },
     i1: { shares: 3, cash: -330 },
-    n1: { shares: -1, cash: 110 }, n2: { shares: -1, cash: 110 }, n3: { shares: 0, cash: -15 },
+    n1: { shares: -1, cash: 110 }, n2: { shares: -1, cash: 110 }, n3: { shares: 0, cash: -25 },
   };
-  assert.deepEqual(sumPnl(positions), { at100: 0, at120: 0 });
-  const rows = buildResults(players, positions, roles, 120);
+  assert.deepEqual(sumPnl(positions), { at100: 0, at130: 0 });
+  const rows = buildResults(players, positions, roles, 130);
   const by = Object.fromEntries(rows.map(r => [r.uid, r]));
-  assert.equal(by.i1.pnl, 30);
+  assert.equal(by.i1.pnl, 60);
   assert.equal(by.i1.rank, 1);
-  assert.equal(by.m2.pnl, 15); assert.equal(by.m2.rank, 1);
-  assert.equal(by.m1.pnl, -10); assert.equal(by.m1.rank, 2);
+  assert.equal(by.m2.pnl, 25); assert.equal(by.m2.rank, 1);
+  assert.equal(by.m1.pnl, -20); assert.equal(by.m1.rank, 2);
   assert.equal(by.n1.rank, 1); assert.equal(by.n2.rank, 1, 'tie shares rank 1');
   assert.equal(by.n3.rank, 3, 'next rank after a two-way tie is 3');
   assert.equal(by.n3.roleSize, 3);
