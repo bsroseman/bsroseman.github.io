@@ -186,10 +186,10 @@ test('a buy fills at the best ask, updates both books, hits the tape, and opens 
   assert.equal(tape[0].bestBid, 108);
   assert.equal(tape[0].traderSharesAfter, 2);
   assert.equal(h.meta().phase, PHASES.WINDOW);
-  assert.equal(pub.windowEndsAt, h.db.clock.t + 3000);
+  assert.equal(pub.windowEndsAt, h.db.clock.t + 1000);
   assert.equal(h.db.read('rooms/R/requests/orders'), null, 'request consumed');
   assert.ok(h.pendingTimer(), 'window timer scheduled');
-  assert.equal(h.pendingTimer().ms, 3000);
+  assert.equal(h.pendingTimer().ms, 1000);
 });
 
 test('a pending quote posted mid-turn never changes that turn\'s price; it goes live after the window', async () => {

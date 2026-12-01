@@ -9,7 +9,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   passCards: 2,
   maxShares: 3,
   maxSpread: 6,
-  quoteWindowMs: 3000,
+  quoteWindowMs: 1000,
   numMM: 2,
   minInformed: 1,
   maxInformed: 3,
@@ -39,7 +39,7 @@ export function normalizeSettings(input = {}) {
   s.passCards = int(s.passCards, 0, 20, 2);
   s.maxShares = int(s.maxShares, 1, 20, 3);
   s.maxSpread = int(s.maxSpread, 1, 40, 6);
-  s.quoteWindowMs = int(s.quoteWindowMs, 0, 120000, 3000);
+  s.quoteWindowMs = int(s.quoteWindowMs, 0, 120000, 1000);
   s.numMM = int(s.numMM, 1, 6, 2);
   // older callers may still pass a single numInformed; treat it as a fixed count
   if (input.numInformed != null && input.minInformed == null && input.maxInformed == null) s.minInformed = s.maxInformed = input.numInformed;

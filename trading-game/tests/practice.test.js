@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createLocalDb } from '../localdb.js';
 import { createReferee } from '../referee.js';
-import { runPractice, dummyPlayers, PRACTICE_SETTINGS, DUMMY_NAMES } from '../practice.js';
+import { runPractice, dummyPlayers, PRACTICE_SETTINGS, DUMMY_NAMES, chooseSide, recentFlow, chooseShift, lastTurnDirection } from '../practice.js';
 import { PHASES, sumPnl, bestQuotes } from '../engine.js';
 
 function seeded(seed) {
@@ -183,4 +183,101 @@ test('regression: the referee must exist before the in-memory store fires its fi
   subs();
   await referee.startRound({ forceRole: { uid: 'you', role: 'noise' } });
   assert.equal(db.read(`${base}/meta/phase`), PHASES.QUOTING);
+});
+
+test('dummy traders lean on their information: informed towards the value, noise with the tape', () => {
+  const follow = () => 0.1;   // below FOLLOW_PROB and below 0.5
+  const against = () => 0.9;  // above both
+  const fill = (turnNo, side) => ({ turnNo, ts: turnNo, side });
+
+  // informed: value above the midpoint -> buy 80%, sell 20%; below -> the reverse
+  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng: against }), 'sell');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, rng: follow }), 'sell');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, rng: against }), 'buy');
+  // quotes already at the value: no edge, so a coin flip
+  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 120, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 120, mid: 120, rng: against }), 'sell');
+
+  // noise: the last three fills decide the lean; passes do not count
+  const tape = { a: fill(1, 'sell'), b: fill(2, 'buy'), c: fill(3, 'pass'), d: fill(4, 'buy'), e: fill(5, 'sell'), f: fill(6, 'buy') };
+  assert.equal(recentFlow(tape), 1, 'last three fills are buy, sell, buy');
+  assert.equal(chooseSide({ role: 'noise', tape, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'noise', tape, rng: against }), 'sell');
+  assert.equal(recentFlow({ a: fill(1, 'sell'), b: fill(2, 'sell'), c: fill(3, 'buy'), d: fill(4, 'sell') }), -1);
+  // balanced or empty tape -> coin flip
+  assert.equal(recentFlow({ a: fill(1, 'buy'), b: fill(2, 'sell') }), 0);
+  assert.equal(chooseSide({ role: 'noise', tape: { a: fill(1, 'buy'), b: fill(2, 'sell') }, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'noise', tape: {}, rng: against }), 'sell');
+  assert.equal(chooseSide({ role: 'noise', tape: undefined, rng: follow }), 'buy');
+
+  // the noise rule ignores the value, the informed rule ignores the tape
+  assert.equal(chooseSide({ role: 'noise', trueValue: 100, mid: 110, tape, rng: follow }), 'buy');
+  assert.equal(chooseSide({ role: 'informed', trueValue: 100, mid: 110, tape, rng: follow }), 'sell');
+
+  // over many draws the follow rate is about 80%
+  const rng = seeded(42);
+  let buys = 0;
+  for (let i = 0; i < 2000; i++) if (chooseSide({ role: 'informed', trueValue: 120, mid: 110, rng }) === 'buy') buys++;
+  assert.ok(buys > 1500 && buys < 1700, `expected roughly 1600 buys in 2000, got ${buys}`);
+});
+
+test('practice: informed dummies trade towards the true value more often than not', async () => {
+  const w = world('noise', 11);
+  await w.setup();
+  await w.practice.start();
+  await w.ref.idle();
+  await w.runUntil(() => w.phase() === PHASES.REVEAL);
+  const { roles, trueValue } = w.db.read(`${w.base}/host`);
+  const tape = Object.values(w.room().public.tape).filter(e => e.traderUid !== 'you' && (e.side === 'buy' || e.side === 'sell'));
+  const informed = tape.filter(e => roles[e.traderUid] === 'informed');
+  assert.ok(informed.length > 0, 'at least one informed dummy traded');
+  const right = informed.filter(e => (e.side === 'buy') === (trueValue > (e.bestBid + e.bestAsk) / 2) || (e.bestBid + e.bestAsk) / 2 === trueValue).length;
+  assert.ok(right >= informed.length / 2, `informed dummies went the right way ${right} of ${informed.length} times`);
+  w.practice.stop();
+});
+
+test('dummy market makers lean their quote with the last trade, with some randomness', () => {
+  const fill = (turnNo, side) => ({ turnNo, ts: turnNo, side });
+  const at = x => () => x;
+  const buyLast = { a: fill(1, 'sell'), b: fill(2, 'buy') };
+  const sellLast = { a: fill(1, 'buy'), b: fill(2, 'sell') };
+  const passLast = { a: fill(1, 'buy'), b: fill(2, 'pass') };
+
+  assert.equal(lastTurnDirection(buyLast), 1);
+  assert.equal(lastTurnDirection(sellLast), -1);
+  assert.equal(lastTurnDirection(passLast), 0);
+  assert.equal(lastTurnDirection({}), 0);
+  assert.equal(lastTurnDirection(undefined), 0);
+
+  // follow / against / hold bands after a fill
+  assert.equal(chooseShift({ tape: buyLast, rng: at(0.1) }), 1);
+  assert.equal(chooseShift({ tape: buyLast, rng: at(0.45) }), -1);
+  assert.equal(chooseShift({ tape: buyLast, rng: at(0.7) }), 0);
+  assert.equal(chooseShift({ tape: sellLast, rng: at(0.1) }), -1);
+  assert.equal(chooseShift({ tape: sellLast, rng: at(0.45) }), 1);
+  assert.equal(chooseShift({ tape: sellLast, rng: at(0.7) }), 0);
+
+  // after a pass: mostly hold, sometimes a random step
+  assert.equal(chooseShift({ tape: passLast, rng: at(0.5) }), 0);
+  assert.equal(chooseShift({ tape: passLast, rng: at(0.1) }), -1, 'second draw 0.1 < 0.5 picks the down step');
+  assert.equal(chooseShift({ tape: {}, rng: at(0.9) }), 0);
+
+  // over many windows after buys, the quote drifts up but by well under a tick per trade
+  const rng = seeded(7);
+  let total = 0;
+  for (let i = 0; i < 2000; i++) total += chooseShift({ tape: buyLast, rng });
+  assert.ok(total > 400 && total < 800, `expected net drift of about 600 ticks in 2000 windows, got ${total}`);
+});
+
+test('practice: dummy market makers move their quotes during a round', async () => {
+  const w = world('noise', 13);
+  await w.setup();
+  await w.practice.start();
+  await w.ref.idle();
+  await w.runUntil(() => w.phase() === PHASES.TRADING);
+  const opening = JSON.stringify(w.room().public.quotes);
+  await w.runUntil(() => w.phase() === PHASES.REVEAL);
+  assert.notEqual(JSON.stringify(w.room().public.quotes), opening, 'quotes changed over the round');
+  w.practice.stop();
 });

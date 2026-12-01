@@ -22,7 +22,7 @@ test('normalizeSettings clamps and coerces', () => {
   assert.equal(s.laps, 4);
   assert.equal(s.passCards, 0);
   assert.equal(s.maxShares, 20);
-  assert.equal(s.quoteWindowMs, 3000);
+  assert.equal(s.quoteWindowMs, 1000);
   assert.equal(s.minInformed, 3);
   assert.equal(s.maxInformed, 3, 'max is raised to min when set below it');
   assert.deepEqual(normalizeSettings({ numInformed: 2 }).minInformed, 2, 'legacy numInformed becomes a fixed count');

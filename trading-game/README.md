@@ -25,7 +25,7 @@ If the site is served from a custom domain, add it under *Authentication → Set
 
 **Students** open the same link, type their first name and the room code, and appear in your lobby. If a student's device shows them offline, the grey dot next to their name tells you.
 
-**Start a game.** Check the settings (defaults are 6 rounds, 2 pass cards, up to 3 shares per order, a $6 maximum spread, a 3-second quote window, 2 market makers, and between 1 and 3 informed traders, the exact number drawn at random each game). Tick a player's box to make them a market maker, or leave it to the app, which favours students who have not made markets yet. Click **Start game**. The app flips the coin, deals roles, and shows each student a private role card.
+**Start a game.** Check the settings (defaults are 6 rounds, 2 pass cards, up to 3 shares per order, a $6 maximum spread, a 1-second quote window, 2 market makers, and between 1 and 3 informed traders, the exact number drawn at random each game). Tick a player's box to make them a market maker, or leave it to the app, which favours students who have not made markets yet. Click **Start game**. The app flips the coin, deals roles, and shows each student a private role card.
 
 **During the round** the host screen shows whose turn it is, both quotes, a tally of every player with roles (only you can see the roles and the true value), the tape, the chart and a zero-sum check. Buttons let you pause, skip a trader who has wandered off, or end the round early. The game cannot proceed while your host tab is closed; students see a banner saying so, and it resumes when you reopen the page.
 
@@ -35,7 +35,7 @@ If the site is served from a custom domain, add it under *Authentication → Set
 
 ## Practice mode
 
-Anyone can rehearse the screens alone, with no room and no Firebase, by opening `play.html?practice=noise`, `?practice=informed`, or `?practice=mm` (the landing page links to all three). The other seats are filled by dummy players named Computer1 to Computer9, so there are always 2 market makers and 8 traders: market makers post a plain opening quote and occasionally nudge it one step, traders place random orders. It runs five rounds, reveals automatically, and offers Restart. Nothing is saved. The same engine, referee and screens are used, backed by an in-memory store (`localdb.js`) instead of the database.
+Anyone can rehearse the screens alone, with no room and no Firebase, by opening `play.html?practice=noise`, `?practice=informed`, or `?practice=mm` (the landing page links to all three). The other seats are filled by dummy players named Computer1 to Computer9, so there are always 2 market makers and 8 traders: market makers post a plain opening quote and, after each trade, step it one tick with the trade 40% of the time, against it 10% and otherwise hold; traders pick a side with a lean: informed dummies trade towards the true value and noise dummies follow the direction of the last three fills, each 80% of the time, otherwise 50-50. It runs five rounds, reveals automatically, and offers Restart. Nothing is saved. The same engine, referee and screens are used, backed by an in-memory store (`localdb.js`) instead of the database.
 
 ## Rules of the game (as implemented)
 

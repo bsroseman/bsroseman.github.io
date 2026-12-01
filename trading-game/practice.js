@@ -1,9 +1,67 @@
 // practice.js — solo practice mode. Fills the other seats with dummy players so one
-// person can learn the screens before class. The dummies are deliberately simple:
-// market makers post a plain opening quote and occasionally nudge it by one step,
-// traders place random orders. No strategy, nothing saved.
+// person can learn the screens before class. The dummies are simple but not blind:
+// market makers post a plain opening quote and lean it with the order flow (see chooseShift);
+// informed traders lean towards the true value and noise traders chase the recent
+// tape, each 80% of the time (see chooseSide). Nothing saved.
 
 import * as E from './engine.js';
+
+// How often a dummy trader goes the way its signal points. The rest of the time it
+// goes the other way, so the order flow hints at the value without giving it away.
+export const FOLLOW_PROB = 0.8;
+
+// Net direction of the last `n` fills on the tape: +1 per buy, -1 per sell.
+// Passes and skips are ignored.
+export function recentFlow(tape, n = 3) {
+  return Object.values(tape || {})
+    .filter(e => e.side === 'buy' || e.side === 'sell')
+    .sort((a, b) => (a.turnNo - b.turnNo) || (a.ts - b.ts))
+    .slice(-n)
+    .reduce((acc, e) => acc + (e.side === 'buy' ? 1 : -1), 0);
+}
+
+// How a dummy market maker reacts in the quote window after each turn. It moves its
+// quote one step with the trade just done (a buy lifts it, a sell lowers it) some of the
+// time, occasionally against it, and otherwise leaves it alone, so quotes drift towards
+// the value rather than jumping there. After a pass there is nothing to lean on, so it
+// mostly sits still with an occasional random step.
+export const MM_FOLLOW_PROB = 0.4;
+export const MM_CONTRA_PROB = 0.1;
+export const MM_IDLE_PROB = 0.2;
+
+// Side of the most recent tape entry: +1 for a buy, -1 for a sell, 0 for a pass, a skip or an empty tape.
+export function lastTurnDirection(tape) {
+  const entries = Object.values(tape || {}).sort((a, b) => (a.turnNo - b.turnNo) || (a.ts - b.ts));
+  const last = entries[entries.length - 1];
+  return last?.side === 'buy' ? 1 : last?.side === 'sell' ? -1 : 0;
+}
+
+/** Steps (+1, -1 or 0) a dummy market maker shifts its quote by in this window. */
+export function chooseShift({ tape, rng = Math.random, followProb = MM_FOLLOW_PROB, contraProb = MM_CONTRA_PROB, idleProb = MM_IDLE_PROB }) {
+  const lean = lastTurnDirection(tape);
+  const r = rng();
+  if (lean === 0) return r < idleProb ? (rng() < 0.5 ? -1 : 1) : 0;
+  if (r < followProb) return lean;
+  if (r < followProb + contraProb) return -lean;
+  return 0;
+}
+
+/**
+ * Pick buy or sell for a dummy trader.
+ *  - informed: lean towards the true value relative to the current midpoint
+ *    (value above mid -> buy, below -> sell);
+ *  - noise: lean the way the last three fills went (majority of buys -> buy);
+ *  - no lean (mid equals value, recent flow balanced, empty tape): 50-50.
+ * With a lean, the dummy follows it with probability followProb, else goes against it.
+ */
+export function chooseSide({ role, trueValue, mid, tape, rng = Math.random, followProb = FOLLOW_PROB }) {
+  let lean = 0;
+  if (role === 'informed' && trueValue != null && mid != null) lean = Math.sign(trueValue - mid);
+  else if (role === 'noise') lean = Math.sign(recentFlow(tape));
+  if (lean === 0) return rng() < 0.5 ? 'buy' : 'sell';
+  const follow = rng() < followProb;
+  return (lean > 0) === follow ? 'buy' : 'sell';
+}
 
 // nine dummies + you = 2 market makers and 8 traders, whichever seat you take
 export const DUMMY_NAMES = Array.from({ length: 9 }, (_, i) => `Computer${i + 1}`);
@@ -63,8 +121,10 @@ export function runPractice({ db, referee, code, youUid, role, settings = {}, rn
     if ((pos.passLeft || 0) > 0 && rng() < 0.15) {
       order = { side: 'pass', turnNo, ts: ts() };
     } else {
-      const side = rng() < 0.5 ? 'buy' : 'sell';
       const best = E.bestQuotes(pub.quotes || {});
+      const mid = best.bestBid != null && best.bestAsk != null ? (best.bestBid + best.bestAsk) / 2 : null;
+      // practice runs against the in-memory store, so the dummies can read the host record
+      const side = chooseSide({ role: room.host?.roles?.[uid], trueValue: room.host?.trueValue, mid, tape: pub.tape, rng });
       const makers = side === 'buy' ? best.askMakers : best.bidMakers;
       if (!makers.length) return;
       order = { side, qty: rand(1, s.maxShares), mmUid: makers[rand(0, makers.length - 1)], turnNo, ts: ts() };
@@ -75,8 +135,10 @@ export function runPractice({ db, referee, code, youUid, role, settings = {}, rn
   function maybeNudge(uid) {
     const room = db.read(base);
     const live = room?.public?.quotes?.[uid];
-    if (!live || rng() >= 0.4) return;
-    const nq = E.shiftQuote(live, rng() < 0.5 ? -1 : 1, s);
+    if (!live) return;
+    const delta = chooseShift({ tape: room.public?.tape, rng });
+    if (delta === 0) return;
+    const nq = E.shiftQuote(live, delta, s);
     if (E.validateQuote(nq, s).ok) db.set(`${base}/requests/pending/${uid}`, { ...nq, ts: ts() });
   }
 
