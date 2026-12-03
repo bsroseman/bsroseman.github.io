@@ -49,6 +49,7 @@ const S = {
   mySlot: null, queue: [], sending: false, sentAt: 0,
   practice: null, practiceRole: null,
   pendingAll: {}, mmFormHeat: null, hostPicks: new Set(),
+  hostPrivate: false, // host screen: false = safe to project (no roles, no true value); true = show them
 };
 let io = null; // data access layer: Firebase in a real room, an in-memory store in practice mode
 let fb = null; // firebase modules, loaded only when needed
@@ -266,6 +267,7 @@ function leave() {
   if (S.mode === 'board') { history.replaceState(null, '', location.pathname); }
   Object.assign(S, { code: null, mode: null, meta: null, players: {}, pub: {}, priv: null, host: null, orders: {}, lastNoticeTs: null, lastNewsTs: null, settingsHeat: null, mySlot: null, queue: [], sending: false, pendingAll: {}, mmFormHeat: null });
   S.hostPicks = new Set();
+  S.hostPrivate = false;
   $('#session').hidden = true;
   showView('landing');
 }
@@ -469,6 +471,7 @@ async function startHeat() {
     if (fixedMMs.length > s.numMM) return ($('#hostErr').textContent = `You ticked ${fixedMMs.length} market makers but the settings allow ${s.numMM}.`);
   }
   $('#btnStart').disabled = true;
+  S.hostPrivate = false; // every heat starts in the projectable view
   try { await S.referee.startHeat({ settings: s, fixedMMs }); S.hostPicks = new Set(); }
   catch (err) { $('#hostErr').textContent = err.message; }
   finally { $('#btnStart').disabled = false; }
@@ -478,6 +481,7 @@ async function hostAction(act) {
   $('#hostErr').textContent = '';
   try {
     switch (act) {
+      case 'private': S.hostPrivate = !S.hostPrivate; return render();
       case 'pause': return await S.referee.pause();
       case 'resume': return await S.referee.resume();
       case 'end': if (confirm('End the heat now?')) return await S.referee.endHeat(); return;
@@ -753,9 +757,14 @@ function renderHost() {
   showView('host');
   const phase = S.meta.phase;
   $('#hostCode').textContent = S.code;
-  $('#hostPhase').textContent = `Heat ${heatNo()} · ${phaseLabel(phase)}`;
+  const inLobbyOrReveal = phase === C.PHASES.LOBBY || phase === C.PHASES.REVEAL;
+  const priv = S.hostPrivate && !inLobbyOrReveal;
+  $('#hostPhase').textContent = `Heat ${heatNo()} · ${phaseLabel(phase)}${priv ? ' · PRIVATE VIEW' : ''}`;
+  $('#hostPhase').classList.toggle('private', priv);
 
   const acts = [];
+  // roles and the true value stay hidden until the host asks, so the screen can be projected
+  if (!inLobbyOrReveal) acts.push(['private', S.hostPrivate ? 'Hide roles' : 'Show roles (private)', S.hostPrivate ? 'danger' : '']);
   if (phase === C.PHASES.TRADING) acts.push(['pause', 'Pause']);
   if (phase === C.PHASES.PAUSED) acts.push(['resume', 'Resume']);
   if ([C.PHASES.TRADING, C.PHASES.PAUSED].includes(phase)) acts.push(['end', 'End heat', 'danger']);
@@ -805,20 +814,33 @@ function tallyHtml() {
   const roles = S.host?.roles || {};
   const uids = [...makerUids(), ...(S.pub.traders || [])];
   const roleName = { mm: 'Market maker', informed: 'Informed', noise: 'Noise' };
+  const dot = u => (C.isBot(u) ? '' : `<span class="dot ${S.players[u]?.online ? 'on' : ''}"></span>`);
+
+  // Projectable view: who is in the heat and what they do, nothing else. Positions, P&L,
+  // trader roles, the bots' beliefs and the true value only appear in the private view.
+  if (!S.hostPrivate) {
+    const rows = uids.map(u => {
+      const label = C.isBot(u) ? 'Market maker (bot)' : S.pub.makers?.[u] ? 'Market maker' : 'Trader';
+      return `<tr class="${C.isBot(u) ? 'bot' : ''}"><td>${esc(nameOf(u))} ${dot(u)}</td><td class="role">${label}</td></tr>`;
+    }).join('');
+    return `<table class="tally"><thead><tr><th>Player</th><th>Role</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="tiny muted">Positions, P&amp;L, trader roles and the true value are hidden, so this screen is safe to project. Click <b>Show roles (private)</b> to see them.</p>`;
+  }
+
   const rows = uids.map(u => {
     const pos = S.pub.positions?.[u] || C.emptyPosition();
     const tv = S.host?.trueValue != null ? Number(C.pnlAt(pos, S.host.trueValue).toFixed(2)) : null;
     const mark = C.pnlMark(pos, S.pub.quotes);
     const bot = C.isBot(u);
     const r = roles[u];
-    return `<tr class="${bot ? 'bot' : ''}"><td>${esc(nameOf(u))} ${bot ? '' : `<span class="dot ${S.players[u]?.online ? 'on' : ''}"></span>`}</td>
+    return `<tr class="${bot ? 'bot' : ''}"><td>${esc(nameOf(u))} ${dot(u)}</td>
       <td class="role">${bot ? `Bot <span class="tiny muted">thinks ${money(Math.round(C.botEv(S.pub.bots?.[u]) * 10) / 10)}</span>` : roleName[r] || '—'}${r === 'informed' ? ` (${money(S.host?.trueValue)})` : ''}</td>
       <td class="num">${pos.shares}</td><td class="num">${signed(Number((pos.cash || 0).toFixed(2)))}</td><td class="num">${money(pos.fees || 0)}</td>
       <td class="num ${cls(mark)}">${mark == null ? '—' : signed(Number(mark.toFixed(2)))}</td>
       <td class="num ${cls(tv)}">${tv == null ? '—' : signed(tv)}</td></tr>`;
   }).join('');
   return `<table class="tally"><thead><tr><th>Player</th><th>Role (host only)</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Fees</th><th class="num">At mid</th><th class="num">At true value</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="tiny muted">True value this heat: <b>${money(S.host?.trueValue)}</b>. Only you can see the role column, the bots' beliefs, the last column and this line.</p>`;
+    <p class="tiny muted">True value this heat: <b>${money(S.host?.trueValue)}</b>. Private view: the role column, the bots' beliefs, the last column and this line must not be projected.</p>`;
 }
 
 // ---- board ----
@@ -872,7 +894,7 @@ function seasonHtml(season, me) {
 
 function chartOpts() {
   const base = { xLabels: ['Start of heat', 'End of heat'], maxQty: settings().maxOrder, values: C.VALUES };
-  if (S.mode === 'host' && S.host?.roles) {
+  if (S.mode === 'host' && S.hostPrivate && S.host?.roles) {
     const roles = S.host.roles;
     return { ...base, informed: new Set(Object.keys(roles).filter(u => roles[u] === 'informed')), trueValue: S.host.trueValue };
   }
