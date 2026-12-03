@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Continuous Trading — Brian Roseman</title>
+  <meta name="description"
+    content="Continuous mode of the classroom trading game: bot market makers quote, everyone trades whenever they like, and a heat clock runs down, like an electronic trading competition." />
+  <link rel="icon" href="../assets/favicon.ico" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand"><a href="../">Brian Roseman</a><span class="sep">/</span><a class="title"
+          href="../trading-game.html">Trading Game</a><span class="sep">/</span><span class="title">Continuous
+          mode</span></div>
+      <div class="session" id="session" hidden>
+        <span class="pill">Room <b id="sessCode"></b></span>
+        <span class="pill" id="sessName"></span>
+        <button class="btn small" id="btnLeave" type="button">Leave</button>
+      </div>
+    </header>
+
+    <div id="setupNotice" class="card notice" hidden>
+      <h2>Setup needed</h2>
+      <p>This page is not connected to a Firebase project yet. Paste the <code>firebaseConfig</code> object from the
+        Firebase console into <code>trading-game/firebase-config.js</code>, publish the database rules, and enable
+        anonymous sign-in. The steps are in <a
+          href="https://github.com/bsroseman/bsroseman.github.io/tree/master/trading-game#readme">README.md</a>.</p>
+    </div>
+    <div id="connNotice" class="banner" hidden></div>
+    <div id="practiceBar" class="banner practice" hidden>
+      <span id="practiceText"></span>
+      <button class="btn small" id="btnPracticeAgain" type="button">Restart</button>
+      <a class="btn small" href="../trading-game.html">Back to Trading Game page</a>
+      <a class="btn small" href="../">Back to homepage</a>
+    </div>
+
+    <main>
+      <!-- ============ landing ============ -->
+      <section data-view="landing" hidden>
+        <div class="grid2">
+          <div class="card">
+            <h2>Join a heat</h2>
+            <form id="joinForm" autocomplete="off">
+              <label>Your name <input id="joinName" type="text" maxlength="24" required autocomplete="name"
+                  placeholder="First name"></label>
+              <label>Room code <input id="joinCode" type="text" maxlength="4" required class="code-input"
+                  autocapitalize="characters" spellcheck="false" placeholder="ABCD"></label>
+              <button class="btn primary" type="submit">Join</button>
+              <div class="err" id="joinErr"></div>
+            </form>
+            <div class="practice-links">
+              <p class="muted small">New here? Practice on your own first, no room code needed:</p>
+              <a class="btn big" href="?practice=noise">Practice as a trader</a>
+              <a class="btn big" href="?practice=informed">Practice as an informed trader</a>
+              <a class="btn big" href="?practice=mm">Practice as a market maker</a>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Host a heat</h2>
+            <p class="muted">For the instructor. You get a room code to share, then start timed heats from a control
+              screen. Bots or students make the market; the host does not trade.</p>
+            <button class="btn primary" id="btnHost" type="button">Start hosting</button>
+            <div class="err" id="hostStartErr"></div>
+            <p class="muted small">Projecting at the front of the room? <a href="#" id="linkBoard">Open the board</a>
+              for a room code.</p>
+            <p class="muted small">Looking for the turn-based game with student market makers? <a
+                href="play.html">It is here.</a></p>
+          </div>
+        </div>
+
+        <details class="card rules">
+          <summary>How continuous mode works</summary>
+          <p>The stock is worth one of six equally likely values, <b>$100</b> to <b>$150</b> in $10 steps, so the fair
+            starting price is $125 and the market keeps moving as it learns. Compared with the turn-based game:</p>
+          <ul>
+            <li><b>No turns.</b> A heat runs on a clock, usually a few minutes. Anyone can buy or sell whenever they
+              like, as often as they like, up to the position limit.</li>
+            <li><b>Bots or students make the market.</b> By default two bots always show a bid and an ask, quoting
+              like a textbook market maker: every buy is evidence the value is above the price paid and every sell
+              that it is below, and they lean against their own inventory, so your trades move the market against
+              you. The host can instead deal the market-maker role to students, who post and nudge their own quotes;
+              each side of a quote is good for six shares, then steps a dollar away until it is re-posted.</li>
+            <li><b>Roles.</b> Some traders are told the true value on their role card; the rest know only the 50/50
+              odds. Nobody but the host knows who is informed.</li>
+            <li><b>Costs and pacing.</b> A commission per share, orders of 1 to 3 shares, and a one-second wait
+              between your own fills (others can trade meanwhile), all set by the host and shown on your screen.
+              There is no position limit unless the host sets one.</li>
+            <li><b>News.</b> The host can release headlines and noisy analyst hints during a heat. Hints also move
+              the bots.</li>
+            <li><b>Scoring.</b> At the bell the host reveals the true value. You are ranked against everyone in the
+              heat, and a season leaderboard averages your rank across heats, so consistency beats one lucky heat.</li>
+          </ul>
+        </details>
+      </section>
+
+      <!-- ============ waiting ============ -->
+      <section data-view="wait" hidden>
+        <div class="card">
+          <h2>You're in</h2>
+          <p id="waitMsg"></p>
+          <div id="waitPlayers" class="chips"></div>
+          <div id="waitSeason"></div>
+        </div>
+      </section>
+
+      <!-- ============ trader ============ -->
+      <section data-view="trader" hidden>
+        <div class="card role-card role-top" id="trRole"></div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card trade">
+              <div id="trTop"></div>
+              <div id="trQuotes"></div>
+              <div class="order-pad" id="trPad"></div>
+              <div class="err" id="trMsg"></div>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>Your book</h2>
+              <div id="trBook"></div>
+            </div>
+          </aside>
+        </div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card chart-card">
+              <h2>Price chart</h2>
+              <svg id="trChart" class="chart" viewBox="0 0 640 320" role="img"
+                aria-label="Trade prices over the heat, marker size shows order size"></svg>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>News</h2>
+              <div class="news" id="trNews"></div>
+            </div>
+          </aside>
+        </div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card">
+              <h2>Your trades</h2>
+              <div class="tape" id="trTrades"></div>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>Time &amp; sales</h2>
+              <div class="tape" id="trTape"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ market maker ============ -->
+      <section data-view="mm" hidden>
+        <div class="card role-card role-top mm" id="mmRole"></div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card trade">
+              <div id="mmTop"></div>
+              <div id="mmQuotes"></div>
+              <form id="mmForm" class="quote-form" autocomplete="off">
+                <div class="qrow">
+                  <label>Bid <input type="number" id="mmBid" inputmode="decimal" step="any"></label>
+                  <label>Ask <input type="number" id="mmAsk" inputmode="decimal" step="any"></label>
+                  <button class="btn primary" type="submit" id="mmPost">Post</button>
+                </div>
+                <div class="qrow quick">
+                  <button type="button" class="btn" data-q="up" title="Raise both bid and ask by one tick">▲ Both
+                    up</button>
+                  <button type="button" class="btn" data-q="down" title="Lower both bid and ask by one tick">▼ Both
+                    down</button>
+                  <button type="button" class="btn" data-q="widen"
+                    title="Lower the bid and raise the ask by one tick">Widen</button>
+                  <button type="button" class="btn" data-q="narrow"
+                    title="Raise the bid and lower the ask by one tick">Narrow</button>
+                </div>
+                <div class="err" id="mmMsg"></div>
+              </form>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>Your book</h2>
+              <div id="mmBook"></div>
+            </div>
+          </aside>
+        </div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card chart-card">
+              <h2>Price chart</h2>
+              <svg id="mmChart" class="chart" viewBox="0 0 640 320" role="img"
+                aria-label="Trade prices over the heat, marker size shows order size"></svg>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>News</h2>
+              <div class="news" id="mmNews"></div>
+            </div>
+          </aside>
+        </div>
+        <div class="grid-main">
+          <div class="col">
+            <div class="card">
+              <h2>Your fills</h2>
+              <div class="tape" id="mmTrades"></div>
+            </div>
+          </div>
+          <aside class="col">
+            <div class="card">
+              <h2>Time &amp; sales</h2>
+              <div class="tape" id="mmTape"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ============ host ============ -->
+      <section data-view="host" hidden>
+        <div class="card host-top">
+          <div class="roomcode">Room code <b id="hostCode"></b></div>
+          <div class="phase" id="hostPhase"></div>
+          <div class="clock" data-clock></div>
+          <div class="host-actions" id="hostActions"></div>
+        </div>
+        <div class="err" id="hostErr"></div>
+
+        <div id="hostLobby" hidden>
+          <div class="grid2">
+            <div class="card">
+              <h2>Players <span class="muted" id="hostPlayerCount"></span></h2>
+              <p class="muted small">Tell students to open this page, type their name and the room code above. With
+                bots making the market everyone trades. With students making the market, tick who should quote or
+                leave it to chance; the app favours students who have not made markets yet.</p>
+              <div class="player-list" id="hostPlayers"></div>
+              <div id="hostSeasonLobby"></div>
+            </div>
+            <div class="card">
+              <h2>Settings</h2>
+              <form id="settingsForm" class="settings">
+                <label>Heat length (seconds) <input name="heatSeconds" type="number" min="10" max="3600"
+                    step="1"></label>
+                <label>Who makes the market <select name="makers">
+                    <option value="bots">Bots</option>
+                    <option value="humans">Students</option>
+                  </select></label>
+                <label>Student market makers per heat <input name="numMM" type="number" min="1" max="6"
+                    step="1"></label>
+                <label>Student quote good for (shares per side) <input name="quoteSize" type="number" min="0"
+                    max="1000" step="1"></label>
+                <label>Then that side steps away by ($, once) <input name="quoteWiden" type="number" min="0" max="20"
+                    step="0.5"></label>
+                <label>Max shares per order <input name="maxOrder" type="number" min="1" max="100" step="1"></label>
+                <label>Seconds between one trader's fills <input name="cooldownSec" type="number" min="0" max="60"
+                    step="0.5"></label>
+                <label>Position limit (shares, 0 = none) <input name="posLimit" type="number" min="0" max="100000"
+                    step="1"></label>
+                <label>Commission per share ($) <input name="commission" type="number" min="0" max="10"
+                    step="0.01"></label>
+                <label>Price step ($) <input name="priceStep" type="number" min="0.05" max="10" step="0.05"></label>
+                <label>Bot market makers <input name="numBots" type="number" min="1" max="4" step="1"></label>
+                <label>Bot max spread ($) <input name="maxSpread" type="number" min="1" max="40" step="1"></label>
+                <label>Bots assume this share of traders is informed (%, 0 = from the range) <input name="botMuPct"
+                    type="number" min="0" max="95" step="1"></label>
+                <label>Bot inventory lean per share ($) <input name="botSkew" type="number" min="0" max="20"
+                    step="0.05"></label>
+                <label>Bot max inventory (shares) <input name="botMaxInv" type="number" min="1" max="10000"
+                    step="1"></label>
+                <label>Analyst hint accuracy (%) <input name="hintPct" type="number" min="50" max="100"
+                    step="1"></label>
+                <label>Minimum informed traders <input name="minInformed" type="number" min="0" max="50"
+                    step="1"></label>
+                <label>Maximum informed traders <input name="maxInformed" type="number" min="0" max="50"
+                    step="1"></label>
+                <label class="check"><input type="checkbox" name="practice"> Practice heat: no informed traders,
+                  nothing scored</label>
+              </form>
+              <p style="margin-top:14px"><button class="btn primary big" id="btnStart" type="button">Start heat</button>
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div id="hostLive" hidden>
+          <div class="grid-main">
+            <div class="col">
+              <div class="card">
+                <div id="hostBanner"></div>
+                <div id="hostQuotes"></div>
+              </div>
+              <div class="card">
+                <h2>News desk</h2>
+                <form id="newsForm" class="newsform" autocomplete="off">
+                  <input id="newsText" type="text" maxlength="240" placeholder="Type a headline for everyone to see">
+                  <button class="btn" type="submit">Release</button>
+                  <button class="btn" type="button" id="btnHint" title="A public signal that points at the true value most of the time and moves the bots">Release analyst
+                    hint</button>
+                </form>
+                <div class="news" id="hostNews"></div>
+              </div>
+              <div class="card">
+                <h2>Tally</h2>
+                <div id="hostTally"></div>
+                <div id="hostZero" class="small zero"></div>
+              </div>
+              <div class="card">
+                <h2>Price chart</h2>
+                <svg id="hostChart" class="chart" viewBox="0 0 640 320" role="img"
+                  aria-label="Trade prices over the heat"></svg>
+              </div>
+            </div>
+            <aside class="col">
+              <div class="card">
+                <h2>Time &amp; sales</h2>
+                <div class="tape" id="hostTape"></div>
+              </div>
+              <div class="card">
+                <h2>Season</h2>
+                <div id="hostSeason"></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <div id="hostReveal" class="card" hidden></div>
+      </section>
+
+      <!-- ============ projected board ============ -->
+      <section data-view="board" class="board" hidden>
+        <div class="board-head"><span>Room <b id="bdCode"></b></span><span class="clock big" data-clock></span><span
+            class="phase" id="bdPhase"></span></div>
+        <div id="bdBanner"></div>
+        <div class="card" id="bdQuotes"></div>
+        <div class="grid2" style="margin-top:14px">
+          <div class="card">
+            <h2>News</h2>
+            <div class="news" id="bdNews"></div>
+            <h2 style="margin-top:14px">Time &amp; sales</h2>
+            <div class="tape" id="bdTape"></div>
+          </div>
+          <div class="card">
+            <h2>Price chart</h2>
+            <svg id="bdChart" class="chart" viewBox="0 0 640 320" role="img" aria-label="Trade prices over the heat"></svg>
+          </div>
+        </div>
+        <div id="bdReveal" class="card" style="margin-top:14px" hidden></div>
+      </section>
+
+      <!-- ============ reveal (players) ============ -->
+      <section data-view="reveal" hidden>
+        <div class="card" id="rvCard"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="capp.js"></script>
+</body>
+
+</html>

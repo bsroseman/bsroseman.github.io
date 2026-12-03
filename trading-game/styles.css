@@ -310,3 +310,21 @@ details.rules ul { margin: 6px 0; padding-left: 20px; }
 .board .board-head .clock { margin-left: auto; margin-right: 12px; }
 .modeswitch { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 14px; }
 .modeswitch > div { flex: 1 1 320px; }
+.practice-links { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.practice-links p { flex-basis: 100%; margin: 0 0 2px; }
+.practice-links .btn { flex: 1 1 200px; text-align: center; font-weight: 600; }
+.pnlgrid th, .pnlgrid td { padding: 4px 6px; font-size: .92rem; }
+.pnlgrid td { font-weight: 600; }
+.role-card.role-top { margin-bottom: 14px; padding: 10px 16px; }
+.role-top .role-head { display: flex; gap: 6px 16px; align-items: baseline; flex-wrap: wrap; }
+.role-top .role-head .value { font-size: 1.5rem; font-weight: 700; }
+.role-top .role-head .value.muted { font-weight: 600; font-size: 1.2rem; }
+.role-top .role-more { margin-top: 4px; }
+.role-top .role-more summary { cursor: pointer; font-size: .85rem; color: var(--muted); }
+.role-top .role-more p { margin: 6px 0; }
+.activity th, .activity td { padding: 4px 6px; font-size: .9rem; }
+label select { display: block; width: 100%; margin-top: 4px; border: 1px solid var(--line); border-radius: 4px; padding: 10px 12px; background: var(--bg); color: var(--fg); font: inherit; font-size: 1rem; }
+.role-top .mm-rules { margin: 6px 0 2px; }
+.role-top .tips { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 0 20px; }
+.role-top .tips p { margin: 4px 0 0; }
+.role-top .mech { margin: 4px 0 2px; }
