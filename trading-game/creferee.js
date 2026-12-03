@@ -285,15 +285,20 @@ export function createReferee({ hostUid, db, schedule = setTimeout, cancel = cle
   function newHeat() {
     return enqueue(async () => {
       requirePhase(C.PHASES.REVEAL, C.PHASES.ENDED);
-      await db.update({
+      const updates = {
         'meta/phase': C.PHASES.LOBBY,
         'meta/resumePhase': null,
         'meta/round': heat() + 1,
         'public': { season: m.pub?.season || null, mmHistory: m.pub?.mmHistory || null },
-        'private': null,
         'host': null,
         'requests': null,
-      });
+      };
+      // The security rules let the host write private/<uid>, not the private node itself
+      // (Firebase would reject the whole update), so the role cards are cleared one player
+      // at a time: everyone dealt a role this heat, plus anyone still in the room.
+      const uids = new Set([...Object.keys(m.host?.roles || {}), ...Object.keys(m.players || {})]);
+      for (const u of uids) updates[`private/${u}`] = null;
+      await db.update(updates);
     });
   }
 

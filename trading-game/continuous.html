@@ -247,42 +247,62 @@
             <div class="card">
               <h2>Settings</h2>
               <form id="settingsForm" class="settings">
-                <label>Heat length (seconds) <input name="heatSeconds" type="number" min="10" max="3600"
-                    step="1"></label>
-                <label>Who makes the market <select name="makers">
-                    <option value="bots">Bots</option>
-                    <option value="humans">Students</option>
-                  </select></label>
-                <label>Student market makers per heat <input name="numMM" type="number" min="1" max="6"
-                    step="1"></label>
-                <label>Student quote good for (shares per side) <input name="quoteSize" type="number" min="0"
-                    max="1000" step="1"></label>
-                <label>Then that side steps away by ($, once) <input name="quoteWiden" type="number" min="0" max="20"
-                    step="0.5"></label>
-                <label>Max shares per order <input name="maxOrder" type="number" min="1" max="100" step="1"></label>
-                <label>Seconds between one trader's fills <input name="cooldownSec" type="number" min="0" max="60"
-                    step="0.5"></label>
-                <label>Position limit (shares, 0 = none) <input name="posLimit" type="number" min="0" max="100000"
-                    step="1"></label>
-                <label>Commission per share ($) <input name="commission" type="number" min="0" max="10"
-                    step="0.01"></label>
-                <label>Price step ($) <input name="priceStep" type="number" min="0.05" max="10" step="0.05"></label>
-                <label>Bot market makers <input name="numBots" type="number" min="1" max="4" step="1"></label>
-                <label>Bot max spread ($) <input name="maxSpread" type="number" min="1" max="40" step="1"></label>
-                <label>Bots assume this share of traders is informed (%, 0 = from the range) <input name="botMuPct"
-                    type="number" min="0" max="95" step="1"></label>
-                <label>Bot inventory lean per share ($) <input name="botSkew" type="number" min="0" max="20"
-                    step="0.05"></label>
-                <label>Bot max inventory (shares) <input name="botMaxInv" type="number" min="1" max="10000"
-                    step="1"></label>
-                <label>Analyst hint accuracy (%) <input name="hintPct" type="number" min="50" max="100"
-                    step="1"></label>
-                <label>Minimum informed traders <input name="minInformed" type="number" min="0" max="50"
-                    step="1"></label>
-                <label>Maximum informed traders <input name="maxInformed" type="number" min="0" max="50"
-                    step="1"></label>
-                <label class="check"><input type="checkbox" name="practice"> Practice heat: no informed traders,
-                  nothing scored</label>
+                <fieldset class="sgroup">
+                  <legend>Heat</legend>
+                  <div class="sfields">
+                    <label>Heat length (seconds) <input name="heatSeconds" type="number" min="10" max="3600"
+                        step="1"></label>
+                    <label>Who makes the market <select name="makers">
+                        <option value="bots">Bots</option>
+                        <option value="humans">Students</option>
+                      </select></label>
+                    <label>Minimum informed traders <input name="minInformed" type="number" min="0" max="50"
+                        step="1"></label>
+                    <label>Maximum informed traders <input name="maxInformed" type="number" min="0" max="50"
+                        step="1"></label>
+                    <label>Analyst hint accuracy (%) <input name="hintPct" type="number" min="50" max="100"
+                        step="1"></label>
+                    <label>Price step ($) <input name="priceStep" type="number" min="0.05" max="10" step="0.05"></label>
+                    <label class="check"><input type="checkbox" name="practice"> Practice heat: no informed traders,
+                      nothing scored</label>
+                  </div>
+                </fieldset>
+                <fieldset class="sgroup">
+                  <legend>Traders</legend>
+                  <div class="sfields">
+                    <label>Max shares per order <input name="maxOrder" type="number" min="1" max="100" step="1"></label>
+                    <label>Seconds between one trader's fills <input name="cooldownSec" type="number" min="0" max="60"
+                        step="0.5"></label>
+                    <label>Position limit (shares, 0 = none) <input name="posLimit" type="number" min="0" max="100000"
+                        step="1"></label>
+                    <label>Commission per share ($) <input name="commission" type="number" min="0" max="10"
+                        step="0.01"></label>
+                  </div>
+                </fieldset>
+                <fieldset class="sgroup" data-makers="humans">
+                  <legend>Student market makers <span class="tiny muted inactive-note">(not used: bots make the market)</span></legend>
+                  <div class="sfields">
+                    <label>Student market makers per heat <input name="numMM" type="number" min="1" max="6"
+                        step="1"></label>
+                    <label>Quote good for (shares per side) <input name="quoteSize" type="number" min="0"
+                        max="1000" step="1"></label>
+                    <label>Then that side steps away by ($, once) <input name="quoteWiden" type="number" min="0" max="20"
+                        step="0.5"></label>
+                  </div>
+                </fieldset>
+                <fieldset class="sgroup" data-makers="bots">
+                  <legend>Bot market makers <span class="tiny muted inactive-note">(not used: students make the market)</span></legend>
+                  <div class="sfields">
+                    <label>Number of bots <input name="numBots" type="number" min="1" max="4" step="1"></label>
+                    <label>Max spread ($) <input name="maxSpread" type="number" min="1" max="40" step="1"></label>
+                    <label>Assumed share of informed traders (%, 0 = from the range) <input name="botMuPct"
+                        type="number" min="0" max="95" step="1"></label>
+                    <label>Inventory lean per share ($) <input name="botSkew" type="number" min="0" max="20"
+                        step="0.05"></label>
+                    <label>Max inventory (shares) <input name="botMaxInv" type="number" min="1" max="10000"
+                        step="1"></label>
+                  </div>
+                </fieldset>
               </form>
               <p style="margin-top:14px"><button class="btn primary big" id="btnStart" type="button">Start heat</button>
               </p>

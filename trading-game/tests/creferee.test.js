@@ -45,6 +45,9 @@ function fakeDb() {
     update: async (obj) => {
       for (const [path, val] of Object.entries(obj)) {
         assertNoUndefined(val, path);
+        // database.rules.json grants the host write access to private/<uid> only, not to
+        // the private node as a whole; Firebase rejects the entire multi-path update then.
+        if (/(^|\/)private\/?$/.test(path)) throw new Error(`PERMISSION_DENIED: write to ${path} (host may only write private/<uid>)`);
         const [o, k] = walk(path, true);
         if (val === null) delete o[k]; else o[k] = strip(structuredClone(val));
       }

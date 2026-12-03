@@ -133,7 +133,17 @@ label.check input { margin: 0; }
 .ok { color: var(--good); }
 .settings { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .settings label.check { grid-column: 1 / -1; }
-@media (max-width: 480px) { .settings { grid-template-columns: 1fr; } }
+/* grouped settings (continuous mode): one fieldset per topic, each a two-column grid */
+.settings:has(.sgroup) { display: block; }
+.sgroup { border: 0; border-top: 1px solid var(--line); margin: 14px 0 0; padding: 10px 0 0; min-width: 0; }
+.sgroup:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.sgroup legend { padding: 0; font-weight: 600; font-size: .95rem; }
+.sgroup legend .inactive-note { display: none; font-weight: 400; }
+.sgroup.inactive .sfields { opacity: .5; }
+.sgroup.inactive legend .inactive-note { display: inline; }
+.sfields { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+.sfields label.check { grid-column: 1 / -1; }
+@media (max-width: 480px) { .settings, .sfields { grid-template-columns: 1fr; } }
 
 /* notices */
 .notice { border-color: var(--warn); background: var(--warn-bg); margin-bottom: 14px; }

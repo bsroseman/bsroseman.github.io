@@ -310,6 +310,7 @@ function bindStatic() {
 
   // host
   $('#btnStart').addEventListener('click', startHeat);
+  $('#settingsForm').elements.makers.addEventListener('change', markMakerGroups);
   $('#hostActions').addEventListener('click', ev => {
     const b = ev.target.closest('button[data-act]'); if (!b) return;
     hostAction(b.dataset.act);
@@ -449,6 +450,12 @@ function fillSettingsForm(s) {
   f.elements.botMuPct.value = Math.round(s.botMu * 100);
   f.elements.cooldownSec.value = s.cooldownMs / 1000;
   f.elements.practice.checked = s.practice;
+  markMakerGroups();
+}
+/** Dim the market-maker settings group that the "Who makes the market" choice leaves unused. */
+function markMakerGroups() {
+  const makers = $('#settingsForm').elements.makers.value;
+  for (const fs of $$('#settingsForm fieldset[data-makers]')) fs.classList.toggle('inactive', fs.dataset.makers !== makers);
 }
 
 async function startHeat() {
