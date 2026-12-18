@@ -1,4 +1,4 @@
-// Unit tests for the continuous-mode rules. Run with:  node --test tests/   (from the trading-game folder)
+// Unit tests for the game rules. Run with:  node --test tests/   (from the trading-game folder)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../cengine.js';
@@ -286,4 +286,65 @@ test('human market makers: dealing, quote fills with a one-time auto-widen, make
   const res = C.buildResults({ a: { name: 'A' }, M: { name: 'M' } }, { a: { shares: 3, cash: -384.6 }, M: { shares: -3, cash: 384 } }, { a: 'noise', M: 'mm' }, 130, {}, tape);
   const mm = res.human.find(r => r.uid === 'M');
   assert.equal(mm.roleRank, 1); assert.equal(mm.roleSize, 1); assert.equal(mm.stats.sold, 3);
+});
+
+// ---------- prices, quotes and small helpers ----------
+
+test('roundToStep lands on the tick', () => {
+  assert.equal(C.roundToStep(109.6, 1), 110);
+  assert.equal(C.roundToStep(109.26, 0.5), 109.5);
+  assert.equal(C.roundToStep(0.1 + 0.2, 0.1), 0.3);
+  assert.ok(Number.isNaN(C.roundToStep('x')));
+});
+
+test('validateQuote enforces both sides, ordering and the maximum spread', () => {
+  const d = C.DEFAULT_SETTINGS; // half-dollar ticks, spread of at most $8
+  assert.equal(C.validateQuote({ bid: 123 }).ok, false);
+  assert.equal(C.validateQuote({ bid: '', ask: 127 }).ok, false);
+  assert.equal(C.validateQuote({ bid: 127, ask: 123 }).ok, false);
+  assert.equal(C.validateQuote({ bid: 125, ask: 125 }).ok, false);
+  assert.equal(C.validateQuote({ bid: 120, ask: 128.5 }).ok, false, 'spread 8.5 > 8');
+  const ok = C.validateQuote({ bid: '121', ask: '129' });
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.quote, { bid: 121, ask: 129 }, 'strings are coerced');
+  assert.deepEqual(C.validateQuote({ bid: 121.26, ask: 124.7 }).quote, { bid: 121.5, ask: 124.5 }, 'prices land on the half-dollar tick');
+  assert.equal(C.validateQuote({ bid: 118, ask: 130 }, { ...d, maxSpread: 12 }).ok, true);
+});
+
+test('one-click quote buttons move by one tick', () => {
+  const q = { bid: 123, ask: 127 };
+  assert.deepEqual(C.shiftQuote(q, 1), { bid: 123.5, ask: 127.5 });
+  assert.deepEqual(C.shiftQuote(q, -1), { bid: 122.5, ask: 126.5 });
+  assert.deepEqual(C.widenQuote(q), { bid: 122.5, ask: 127.5 });
+  assert.deepEqual(C.narrowQuote(q), { bid: 123.5, ask: 126.5 });
+  assert.equal(C.validateQuote(C.widenQuote({ bid: 121, ask: 129 })).ok, false, 'widening past the $8 maximum is rejected');
+});
+
+test('bestQuotes picks the highest bid and lowest ask and reports ties', () => {
+  const b = C.bestQuotes({ A: { bid: 123, ask: 127 }, B: { bid: 124, ask: 127 } });
+  assert.equal(b.bestBid, 124);
+  assert.deepEqual(b.bidMakers, ['B']);
+  assert.equal(b.bestAsk, 127);
+  assert.deepEqual(b.askMakers, ['A', 'B']);
+  assert.deepEqual(C.bestQuotes({}), { bestBid: null, bestAsk: null, bidMakers: [], askMakers: [] });
+  assert.deepEqual(C.bestQuotes({ A: { bid: null, ask: 127 } }), { bestBid: null, bestAsk: 127, bidMakers: [], askMakers: ['A'] }, 'a pulled side is skipped');
+});
+
+test('shuffle is a permutation', () => {
+  const s = C.shuffle([1, 2, 3, 4, 5], seeded(9));
+  assert.deepEqual(s.slice().sort(), [1, 2, 3, 4, 5]);
+});
+
+test('makeRoomCode avoids ambiguous letters', () => {
+  for (let i = 0; i < 50; i++) assert.match(C.makeRoomCode(seeded(i)), /^[ABCDEFGHJKLMNPQRSTUVWXYZ]{4}$/);
+});
+
+test('money formatting: whole dollars stay short, cents get two places, signs are explicit', () => {
+  assert.equal(C.fmtMoney(125), '$125');
+  assert.equal(C.fmtMoney(120.5), '$120.50');
+  assert.equal(C.fmtMoney(-3), '\u2212$3');
+  assert.equal(C.fmtMoney(null), '\u2014');
+  assert.equal(C.fmtSigned(0), '$0');
+  assert.equal(C.fmtSigned(12.3), '+$12.30');
+  assert.equal(C.fmtSigned(-182.6), '\u2212$182.60');
 });

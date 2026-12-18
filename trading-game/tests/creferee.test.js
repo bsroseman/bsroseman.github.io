@@ -1,11 +1,11 @@
-// Drives the continuous-mode referee through whole heats against an in-memory stand-in for the
+// Drives the referee through whole heats against an in-memory stand-in for the
 // Realtime Database. Run with:  node --test tests/   (from the trading-game folder)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReferee } from '../creferee.js';
 import * as C from '../cengine.js';
 import { createLocalDb } from '../localdb.js';
-import { runPractice, dummyPlayers } from '../cpractice.js';
+import { runPractice, dummyPlayers, dummyOrder } from '../cpractice.js';
 
 function seeded(seed) {
   let s = seed >>> 0;
@@ -440,4 +440,106 @@ test('practice as a market maker: dummies hit the student quote, one dummy is in
   assert.equal(pub.reveal.results.human.find(r => r.uid === 'you').role, 'mm');
   assert.deepEqual(C.sumPnl(pub.positions, pub.fees), { shares: 0, cash: 0 });
   pr.stop();
+});
+
+// ---------- the computer traders in practice mode ----------
+
+test('computer traders: the informed one trades only toward the value, the others at random', () => {
+  const d = C.DEFAULT_SETTINGS; // 20 cents a share
+  const q = { bot1: { bid: 123, ask: 127 } };
+  const inf = (trueValue, quotes = q) => dummyOrder({ role: 'informed', trueValue, quotes, settings: d, rng: seeded(3) });
+  assert.equal(inf(140).side, 'buy', 'ask below the value: buy');
+  assert.equal(inf(110).side, 'sell', 'bid above the value: sell');
+  assert.equal(inf(125), null, 'value inside the spread: no edge, no order');
+  assert.equal(inf(127), null, 'an ask at the value leaves nothing after the fee');
+  assert.equal(inf(123), null, 'a bid at the value leaves nothing after the fee');
+  assert.equal(inf(140, {}), null, 'nobody quoting: wait');
+  assert.equal(inf(140, { you: { bid: 123, ask: null } }), null, 'the side it wants has been pulled: wait');
+  assert.ok(inf(140).qty >= 1 && inf(140).qty <= 3);
+  assert.equal(dummyOrder({ role: 'informed', trueValue: null, quotes: q }), null);
+
+  const rng = seeded(11);
+  let buys = 0, sells = 0;
+  for (let i = 0; i < 400; i++) { const o = dummyOrder({ role: 'noise', trueValue: 140, quotes: q, settings: d, rng }); o.side === 'buy' ? buys++ : sells++; assert.ok(o.qty >= 1 && o.qty <= 3); }
+  assert.ok(buys > 150 && sells > 150, `uninformed orders ignore the value (${buys} buys, ${sells} sells)`);
+  let flat = 0;
+  for (let i = 0; i < 400; i++) if (dummyOrder({ role: 'noise', quotes: q, shares: 12, settings: d, rng }).side === 'sell') flat++;
+  assert.ok(flat > 300, 'a large long position leans toward selling');
+});
+
+// one whole practice heat on a fake clock
+async function practiceHeat({ role, seed, heatSeconds = 120, quote = null }) {
+  const clock = { t: 1_700_000_000_000 };
+  const db = createLocalDb({ now: () => clock.t });
+  const timers = [];
+  const schedule = (fn, ms) => { const h = { fn, at: clock.t + ms }; timers.push(h); return h; };
+  const cancel = h => { h.cancelled = true; };
+  const base = 'rooms/DEMO';
+  await db.set(`${base}/meta`, { hostUid: 'host', phase: C.PHASES.LOBBY, round: 1, settings: { ...C.DEFAULT_SETTINGS } });
+  await db.update(`${base}/players`, { you: { name: 'You', online: true }, ...dummyPlayers() });
+  const ref = createReferee({
+    hostUid: 'host', db: { update: obj => db.update(base, obj), pushKey: () => db.pushKey(), now: () => clock.t },
+    schedule, cancel, rng: seeded(seed), onError: e => { throw e; },
+  });
+  db.subscribe(base, room => ref.sync({ meta: room?.meta, pub: room?.public || {}, players: room?.players || {}, host: room?.host, orders: room?.requests?.orders || {}, pending: room?.requests?.pending || {} }));
+  const pr = runPractice({ db, referee: ref, code: 'DEMO', youUid: 'you', role, settings: { heatSeconds }, rng: seeded(seed + 100), schedule, cancel });
+  await pr.start(); await ref.idle();
+  if (quote) { await db.set(`${base}/requests/pending/you`, { ...quote, ts: clock.t }); await ref.idle(); }
+  for (let guard = 0; guard < 5000 && db.read(`${base}/meta/phase`) !== C.PHASES.REVEAL; guard++) {
+    const next = timers.filter(t => !t.cancelled && !t.fired).sort((a, b) => a.at - b.at)[0];
+    assert.ok(next, 'a timer should always be pending until the reveal');
+    clock.t = Math.max(clock.t, next.at); next.fired = true; next.fn();
+    await ref.idle();
+  }
+  pr.stop();
+  return { room: db.read(base), settings: pr.settings };
+}
+
+test('practice as an uninformed trader: exactly one computer knows the value, trades only toward it, and comes out ahead', async () => {
+  let wins = 0, heats = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6]) {
+    const { room, settings } = await practiceHeat({ role: 'noise', seed });
+    const v = room.host.trueValue, roles = room.host.roles;
+    assert.equal(roles.you, 'noise');
+    assert.deepEqual(room.public.informedRange, { min: 1, max: 1 });
+    const informed = Object.keys(roles).filter(u => roles[u] === 'informed');
+    assert.equal(informed.length, 1);
+    assert.match(informed[0], /^dummy/);
+    const tape = Object.values(room.public.tape || {});
+    const mine = tape.filter(e => e.traderUid === informed[0]);
+    for (const e of mine) {
+      if (e.side === 'buy') assert.ok(e.price + settings.commission < v, `informed buy at ${e.price} with the value at ${v}`);
+      else assert.ok(e.price - settings.commission > v, `informed sell at ${e.price} with the value at ${v}`);
+    }
+    const others = tape.filter(e => e.traderUid !== informed[0]);
+    assert.ok(others.some(e => e.side === 'buy') && others.some(e => e.side === 'sell'), 'the uninformed computers trade both ways');
+    const row = room.public.reveal.results.human.find(r => r.uid === informed[0]);
+    assert.ok(row.pnl >= 0, 'trading only with an edge never loses');
+    if (mine.length) { heats++; if (row.overall === 1) wins++; }
+    assert.deepEqual(C.sumPnl(room.public.positions, room.public.fees), { shares: 0, cash: 0 });
+  }
+  assert.ok(heats >= 4 && wins >= heats - 1, `the informed computer tops the table when it has traded (${wins} of ${heats})`);
+});
+
+test('practice as the informed trader: you alone know the value', async () => {
+  const { room } = await practiceHeat({ role: 'informed', seed: 4, heatSeconds: 40 });
+  assert.deepEqual(room.host.informed, ['you']);
+  assert.equal(room.private.you.trueValue, room.host.trueValue);
+  assert.ok(Object.keys(room.host.roles).filter(u => u !== 'you').every(u => room.host.roles[u] === 'noise'));
+});
+
+test('practice as a market maker: a quote that never moves is picked off when the value is far away', async () => {
+  let far = 0;
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    const { room } = await practiceHeat({ role: 'mm', seed, quote: { bid: 123, ask: 127 } });
+    const v = room.host.trueValue;
+    if (Math.abs(v - 125) <= 10) continue;
+    far++;
+    const you = room.public.reveal.results.human.find(r => r.uid === 'you');
+    const informed = room.public.reveal.results.human.find(r => r.role === 'informed');
+    assert.ok(informed.pnl > 0, 'the informed computer profits from the stale quote');
+    assert.ok(Math.sign(you.shares) === -Math.sign(v - 125), `the market maker ends up on the wrong side (${you.shares} shares, value ${v})`);
+    assert.ok(you.pnl < 0, `and loses (${you.pnl})`);
+  }
+  assert.ok(far >= 2, 'the seeds include heats with a value far from the opening quote');
 });

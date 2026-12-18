@@ -4,483 +4,324 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Stealth Trading Game — Brian Roseman</title>
+  <title>Informed Trading Game — Brian Roseman</title>
   <meta name="description"
-    content="A classroom market game: market makers quote, traders trade in turn, and some traders know the true value." />
+    content="A classroom trading game after Glosten and Milgrom (1985): market makers quote, traders trade against a clock, and a few traders know the true value." />
   <link rel="icon" href="assets/favicon.ico" />
+  <script>
+    // the reader's light / dark choice, shared with the game screens (localStorage br.theme); else the system's
+    (function () { try { var t = localStorage.getItem('br.theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) { } })();
+  </script>
+  <link rel="stylesheet" href="trading-game/styles.css" />
   <style>
-    :root {
-      --bg: #ffffff;
-      --fg: #0f172a;
-      --muted: #475569;
-      --card: #f8fafc;
-      --line: #e5e7eb;
-      --link: #2563eb;
-      --accent: #030054;
-      --accent-2: #569dff;
-      --font-serif: 'Charter', 'Iowan Old Style', 'Palatino', Georgia, 'Times New Roman', Times, serif;
+    /* page-only styles; the tokens, the buttons and the chart come from trading-game/styles.css */
+    .wrap { padding-top: 0; }
+
+    .page-nav {
+      position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line);
+    }
+    .page-nav .in { max-width: 1100px; margin: 0 auto; padding: 13px 20px; display: flex; align-items: baseline; gap: 4px 22px; flex-wrap: wrap; }
+    .page-nav .name { font-family: var(--font-serif); font-size: 1.15rem; font-weight: 600; color: var(--fg); }
+    .page-nav .name:hover { text-decoration: none; color: var(--accent-2); }
+    .page-nav .links { display: flex; gap: 4px 22px; flex-wrap: wrap; margin-left: auto; font-size: .95rem; }
+    .page-nav .links a { color: var(--muted); }
+    .page-nav .links a:hover { color: var(--fg); text-decoration: none; }
+    .page-nav .links a.on { color: var(--fg); font-weight: 600; text-decoration: underline; text-decoration-color: var(--sky); text-decoration-thickness: 2px; text-underline-offset: 7px; }
+
+    /* opening: a plain title, then one sentence and one paragraph at the same size */
+    .hero { padding: clamp(38px, 7vw, 76px) 0 36px; max-width: 800px; }
+    .eyebrow { font-size: .76rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin: 0 0 16px; }
+    .hero h1 { font-size: clamp(2.2rem, 5.2vw, 3.3rem); line-height: 1.06; margin: 0 0 18px; letter-spacing: -.014em; text-wrap: balance; }
+    .lede { font-size: clamp(1.06rem, 1.9vw, 1.24rem); line-height: 1.55; color: var(--muted); margin: 0; max-width: 700px; }
+    .lede .lead { color: var(--fg); font-weight: 600; }
+    .lede mark { background: linear-gradient(transparent 60%, color-mix(in srgb, var(--sky) 85%, var(--bg)) 60%); color: inherit; padding: 0 .05em; }
+    .cta { display: flex; gap: 10px; flex-wrap: wrap; margin: 26px 0 0; }
+
+    /* the figure, framed and captioned as in a paper; it replays the heat once when it comes into view */
+    figure.plate { margin: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card); box-shadow: 0 1px 2px rgba(21, 26, 43, .05), 0 24px 50px -30px rgba(21, 26, 43, .4); }
+    figure.plate .chart { margin-top: 8px; }
+    figure.plate.wait .chart { visibility: hidden; }
+    figure.plate figcaption { display: flex; gap: 6px 24px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; padding: 12px 20px 14px; font-size: .88rem; line-height: 1.5; color: var(--muted); border-top: 1px solid var(--line); }
+    figure.plate figcaption span { flex: 1 1 420px; max-width: 84ch; }
+    figure.plate figcaption b { color: var(--fg); font-weight: 600; }
+    .replay { border: 0; background: none; padding: 0; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+    .replay:hover { text-decoration: underline; text-underline-offset: 3px; }
+    #fig1 .tri.filled { transition: fill .5s ease; }
+    #fig1 .truth, #fig1 .truth-label, #fig1 .lg-informed { transition: opacity .6s ease; }
+    #fig1.live .truth, #fig1.live .truth-label, #fig1.live .lg-informed { opacity: 0; }
+    #fig1.live .tri.filled { fill: var(--card); }
+    #fig1.live polygon.tri[data-i] { opacity: 0; }
+    #fig1.live polygon.tri[data-i].on { opacity: 1; }
+    #fig1 .fig-clock { font-family: var(--font-serif); font-size: 15px; font-weight: 600; fill: var(--fg); }
+
+    section.part { padding-top: 64px; }
+    section.part h2 { font-family: var(--font-serif); font-size: clamp(1.5rem, 2.6vw, 1.9rem); text-transform: none; letter-spacing: -.01em; color: var(--fg); margin: 0 0 6px; }
+    section.part .intro { color: var(--muted); font-size: 1.05rem; max-width: 700px; margin: 0 0 24px; }
+
+    .roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .roles article { background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--sky); border-radius: var(--radius); padding: 20px 22px 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+    .roles article.mm { border-top-color: var(--accent); }
+    .roles .who { font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px; }
+    .roles h3 { margin: 0 0 6px; font-size: 1.3rem; }
+    .roles p.what { margin: 0 0 18px; flex: 1; }
+    .roles .btn { align-self: flex-start; }
+    .btn.soft { background: var(--tint); border-color: transparent; color: var(--sky-ink); }
+    .btn.soft:hover:not(:disabled) { background: var(--sky); border-color: transparent; color: #0f172a; }
+    @media (max-width: 860px) { .roles { grid-template-columns: 1fr; } }
+
+    .steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px 28px; margin-top: 22px; }
+    .steps article { border-top: 1px solid var(--line-strong); padding-top: 14px; }
+    .steps .n { display: block; font-family: var(--font-serif); font-size: 2.3rem; line-height: 1; color: var(--line-strong); margin-bottom: 10px; }
+    .steps h3 { margin: 0 0 4px; font-size: 1.15rem; }
+    .steps p { margin: 0; color: var(--muted); font-size: .97rem; }
+    @media (max-width: 860px) { .steps { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 520px) { .steps { grid-template-columns: 1fr; } }
+
+    .instr { margin: 12px 0 0; font-size: 1.05rem; max-width: 700px; }
+    .tcap { margin: 28px 0 8px; font-size: .88rem; color: var(--muted); }
+    .tcap b { color: var(--fg); font-weight: 600; }
+    /* Table 1: two columns of four, read down each column; one column on a phone */
+    dl.defaults { margin: 0; display: grid; grid-auto-flow: column; grid-template-rows: repeat(4, auto); grid-template-columns: 1fr 1fr; column-gap: 56px; font-size: .95rem; }
+    dl.defaults > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    dl.defaults > div:nth-child(4n+1) { border-top: 1px solid var(--line-strong); }
+    dl.defaults dd { margin: 0; font-weight: 600; text-align: right; }
+    @media (max-width: 700px) {
+      dl.defaults { grid-auto-flow: row; grid-template-rows: none; grid-template-columns: 1fr; }
+      dl.defaults > div:nth-child(5) { border-top: 0; }
     }
 
-    * {
-      box-sizing: border-box
-    }
+    .ref { margin: 14px 0 0; max-width: 760px; padding-left: 1.6em; text-indent: -1.6em; }
+    .ref a { white-space: nowrap; }
 
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--fg);
-      font: 16px/1.6 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial
-    }
-
-    a {
-      color: var(--link);
-      text-decoration: none
-    }
-
-    a:hover {
-      text-decoration: underline
-    }
-
-    h1,
-    h2,
-    h3,
-    .sticky-name {
-      font-family: var(--font-serif)
-    }
-
-    .wrap {
-      max-width: 980px;
-      margin: 0 auto;
-      padding: 28px 18px
-    }
-
-    header {
-      border-bottom: 1px solid var(--line);
-      padding: 18px 0
-    }
-
-    h1 {
-      font-size: 2.1rem;
-      line-height: 1.2;
-      margin: 0;
-      font-weight: 600
-    }
-
-    .sub {
-      color: var(--muted);
-      margin-top: 4px
-    }
-
-    .sticky-nav {
-      position: sticky;
-      top: 0;
-      z-index: 1000;
-      background: var(--bg);
-      border-bottom: 1px solid var(--line)
-    }
-
-    .nav {
-      display: flex;
-      gap: 8px 12px;
-      flex-wrap: wrap;
-      align-items: center;
-      padding: 2px 0 8px
-    }
-
-    .sticky-name {
-      flex-basis: 100%;
-      font-weight: 600;
-      font-size: .95rem;
-      color: var(--fg);
-      padding: 6px 0 2px
-    }
-
-    .sticky-name:hover {
-      text-decoration: none;
-      color: var(--link)
-    }
-
-    .btn {
-      border: 1px solid var(--line);
-      background: transparent;
-      border-radius: 7px;
-      padding: 8px 12px;
-      cursor: pointer;
-      color: var(--fg);
-      display: inline-block;
-    }
-
-    .btn:hover {
-      background: var(--card);
-      text-decoration: none
-    }
-
-    .btn.primary {
-      border-color: transparent;
-      background: var(--link);
-      color: #fff
-    }
-
-    .btn.primary:hover {
-      background: var(--accent-2)
-    }
-
-    .btn.soft {
-      background: #f1f5f9;
-      border-color: #e2e8f0;
-      color: #334155;
-      font-size: .92rem
-    }
-
-    .btn.soft:hover {
-      background: #e2e8f0;
-      color: var(--fg)
-    }
-
-    .cols .btn.soft {
-      margin-top: 8px
-    }
-
-    .sticky-nav .btn {
-      padding: 4px 10px;
-      font-size: .9rem;
-      border-radius: 6px
-    }
-
-    .sticky-nav .btn.current {
-      background: var(--card)
-    }
-
-    main {
-      padding-top: 40px
-    }
-
-    .hero {
-      margin: 0 auto 40px;
-      width: 92%
-    }
-
-    .hero img {
-      display: block;
-      width: 100%;
-      height: auto;
-      border-radius: 4px
-    }
-
-    main section {
-      margin-top: 40px
-    }
-
-    main section:first-child {
-      margin-top: 0
-    }
-
-    h2 {
-      font-size: 1.4rem;
-      margin: 0 0 14px;
-      position: relative;
-      padding-bottom: 6px;
-      font-weight: 600
-    }
-
-    h2::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: -2px;
-      height: 2px;
-      background: linear-gradient(90deg, var(--accent), var(--accent-2));
-      opacity: .25;
-    }
-
-    h3 {
-      font-size: 1.05rem;
-      margin: 0 0 6px;
-      font-weight: 600
-    }
-
-    p {
-      margin: 8px 0
-    }
-
-    ul,
-    ol {
-      margin: 6px 0;
-      padding-left: 22px
-    }
-
-    li {
-      margin: 5px 0
-    }
-
-    li ul {
-      margin: 2px 0 0;
-      padding-left: 20px
-    }
-
-    .muted {
-      color: var(--muted)
-    }
-
-    .role {
-      font-weight: 600
-    }
-
-    .cols {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 28px;
-      align-items: start
-    }
-
-    .cols.two {
-      grid-template-columns: 1fr 1fr
-    }
-
-    @media (max-width: 760px) {
-
-      .cols,
-      .cols.two {
-        grid-template-columns: 1fr
-      }
-    }
-
-    table {
-      border-collapse: collapse;
-      max-width: 480px;
-      font-size: .95rem
-    }
-
-    th,
-    td {
-      text-align: left;
-      padding: 6px 10px 6px 0;
-      border-bottom: 1px solid var(--line)
-    }
-
-    th {
-      font-size: .78rem;
-      text-transform: uppercase;
-      letter-spacing: .06em;
-      color: var(--muted);
-      font-weight: 600
-    }
-
-    .enter {
-      margin-top: 18px
-    }
-
-    .notice {
-      margin: 14px 0 4px;
-      padding: 8px 14px;
-      border-radius: 10px;
-      font-size: .9rem;
-      color: var(--muted);
-      background: rgba(86, 157, 255, .10);
-      border: 1px solid rgba(86, 157, 255, .25);
-    }
-
-    footer {
-      margin-top: 48px;
-      padding-top: 16px;
-      border-top: 1px solid var(--line);
-      color: var(--muted);
-      font-size: .92rem
-    }
+    .page-foot { margin-top: 80px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .85rem; display: flex; gap: 10px 18px; align-items: center; flex-wrap: wrap; }
+    .page-foot .spacer { flex: 1; }
   </style>
   <script data-goatcounter="https://bsroseman.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </head>
 
 <body>
-  <div class="wrap">
-    <header>
-      <h1>Informed Trading Game</h1>
-      <div class="sub">A simple trading simulation in the spirit of Glosten and Milgrom (1985)</div>
-    </header>
-    <div class="notice" role="status">Under construction. The game is still being tested and may likely break.</div>
-
-    <div class="sticky-nav">
-      <div class="wrap" style="padding-top:0;padding-bottom:0">
-        <nav class="nav" aria-label="Primary">
-          <a class="sticky-name" href="index.html">Brian Roseman</a>
-          <a class="btn" href="index.html#research">Research</a>
-          <a class="btn" href="index.html#teaching">Teaching</a>
-          <a class="btn" href="cv.html">CV</a>
-          <a class="btn current" href="trading-game.html">Trading Game</a>
-          <a class="btn" href="trading-game/continuous.html" style="margin-left:auto">Continuous mode</a>
-          <a class="btn primary" href="trading-game/play.html">Enter the game</a>
-        </nav>
-      </div>
+  <div class="page-nav">
+    <div class="in">
+      <a class="name" href="index.html">Brian Roseman</a>
+      <nav class="links" aria-label="Primary">
+        <a href="index.html#research">Research</a>
+        <a href="index.html#teaching">Teaching</a>
+        <a href="cv.html">CV</a>
+        <a class="on" href="trading-game.html" aria-current="page">Trading Game</a>
+      </nav>
     </div>
+  </div>
 
+  <div class="wrap">
     <main>
-      <figure class="hero">
-        <picture>
-          <source media="(max-width: 640px)" srcset="assets/trading-game-figure-mobile.svg">
-          <img src="assets/trading-game-figure-wide.svg" alt="A sample game: hollow triangles mark buys and sells, filled triangles mark informed traders, the shaded band is the bid-ask spread, and the dashed line is the true value revealed at the end.">
-        </picture>
+      <section class="hero">
+        <p class="eyebrow">Teaching &middot; Market microstructure</p>
+        <h1>Informed Trading Game</h1>
+        <p class="lede"><span class="lead">A classroom market where <mark>a few traders</mark> know the answer.</span>
+          The answer is what a stock is worth: one of six values between $100 and $150. Everyone else sees only the
+          order flow. Market makers quote, traders trade against a clock, and the price moves as the market learns.
+          After <a href="#reference">Glosten and Milgrom (1985)</a>.</p>
+        <p class="cta"><a class="btn primary big" href="trading-game/continuous.html">Enter the game</a>
+          <a class="btn big" href="#roles">Practice alone</a></p>
+      </section>
+
+      <figure class="plate" id="figure1">
+        <!-- figure 1: generated by trading-game/tools/sample-heat.mjs -->
+        <svg id="fig1" class="chart" viewBox="0 0 1060 420" role="img" aria-label="Price chart of one practice heat. The true value was $140, and the trades of the trader who knew it are filled in."><path class="band" d="M52.0,206.3 L52.0,206.3 L67.0,206.3 L67.0,216.0 L82.1,216.0 L82.1,206.3 L97.1,206.3 L97.1,196.6 L112.1,196.6 L112.1,183.7 L127.2,183.7 L127.2,164.3 L142.2,164.3 L142.2,177.2 L157.2,177.2 L157.2,154.6 L172.2,154.6 L172.2,164.3 L187.3,164.3 L187.3,154.6 L202.3,154.6 L202.3,186.9 L217.3,186.9 L217.3,177.2 L232.4,177.2 L232.4,206.3 L247.4,206.3 L247.4,238.6 L262.4,238.6 L262.4,264.5 L277.5,264.5 L277.5,254.8 L292.5,254.8 L292.5,235.4 L307.5,235.4 L307.5,225.7 L322.5,225.7 L322.5,254.8 L337.6,254.8 L337.6,235.4 L352.6,235.4 L352.6,216.0 L367.6,216.0 L367.6,203.1 L382.7,203.1 L382.7,180.5 L397.7,180.5 L397.7,164.3 L412.7,164.3 L412.7,183.7 L427.8,183.7 L427.8,151.4 L442.8,151.4 L442.8,174.0 L457.8,174.0 L457.8,183.7 L472.8,183.7 L472.8,216.0 L487.9,216.0 L487.9,193.4 L502.9,193.4 L502.9,180.5 L517.9,180.5 L517.9,161.1 L533.0,161.1 L533.0,138.5 L548.0,138.5 L548.0,174.0 L563.0,174.0 L563.0,138.5 L578.1,138.5 L578.1,151.4 L593.1,151.4 L593.1,125.5 L608.1,125.5 L608.1,132.0 L623.2,132.0 L623.2,138.5 L638.2,138.5 L638.2,132.0 L653.2,132.0 L653.2,141.7 L668.2,141.7 L668.2,125.5 L683.3,125.5 L683.3,112.6 L698.3,112.6 L698.3,106.2 L713.3,106.2 L713.3,128.8 L728.4,128.8 L728.4,112.6 L743.4,112.6 L743.4,135.2 L758.4,135.2 L758.4,119.1 L773.5,119.1 L773.5,106.2 L788.5,106.2 L788.5,128.8 L803.5,128.8 L803.5,119.1 L818.5,119.1 L818.5,128.8 L833.6,128.8 L833.6,151.4 L848.6,151.4 L848.6,119.1 L863.6,119.1 L863.6,112.6 L878.7,112.6 L878.7,141.7 L893.7,141.7 L893.7,112.6 L908.7,112.6 L908.7,93.2 L923.8,93.2 L923.8,102.9 L938.8,102.9 L938.8,119.1 L953.8,119.1 L953.8,112.6 L968.8,112.6 L968.8,132.0 L983.9,132.0 L983.9,119.1 L998.9,119.1 L998.9,112.6 L1013.9,112.6 L1013.9,119.1 L1029.0,119.1 L1029.0,102.9 L1044.0,102.9 L1044.0,125.5 L1029.0,125.5 L1029.0,141.7 L1013.9,141.7 L1013.9,132.0 L998.9,132.0 L998.9,141.7 L983.9,141.7 L983.9,154.6 L968.8,154.6 L968.8,132.0 L953.8,132.0 L953.8,141.7 L938.8,141.7 L938.8,122.3 L923.8,122.3 L923.8,112.6 L908.7,112.6 L908.7,132.0 L893.7,132.0 L893.7,164.3 L878.7,164.3 L878.7,132.0 L863.6,132.0 L863.6,138.5 L848.6,138.5 L848.6,174.0 L833.6,174.0 L833.6,151.4 L818.5,151.4 L818.5,138.5 L803.5,138.5 L803.5,151.4 L788.5,151.4 L788.5,122.3 L773.5,122.3 L773.5,135.2 L758.4,135.2 L758.4,157.8 L743.4,157.8 L743.4,128.8 L728.4,128.8 L728.4,148.2 L713.3,148.2 L713.3,122.3 L698.3,122.3 L698.3,128.8 L683.3,128.8 L683.3,141.7 L668.2,141.7 L668.2,164.3 L653.2,164.3 L653.2,151.4 L638.2,151.4 L638.2,161.1 L623.2,161.1 L623.2,151.4 L608.1,151.4 L608.1,141.7 L593.1,141.7 L593.1,174.0 L578.1,174.0 L578.1,161.1 L563.0,161.1 L563.0,199.8 L548.0,199.8 L548.0,161.1 L533.0,161.1 L533.0,183.7 L517.9,183.7 L517.9,206.3 L502.9,206.3 L502.9,216.0 L487.9,216.0 L487.9,241.8 L472.8,241.8 L472.8,209.5 L457.8,209.5 L457.8,199.8 L442.8,199.8 L442.8,174.0 L427.8,174.0 L427.8,209.5 L412.7,209.5 L412.7,183.7 L397.7,183.7 L397.7,203.1 L382.7,203.1 L382.7,228.9 L367.6,228.9 L367.6,238.6 L352.6,238.6 L352.6,254.8 L337.6,254.8 L337.6,277.4 L322.5,277.4 L322.5,248.3 L307.5,248.3 L307.5,254.8 L292.5,254.8 L292.5,274.2 L277.5,274.2 L277.5,287.1 L262.4,287.1 L262.4,258.0 L247.4,258.0 L247.4,228.9 L232.4,228.9 L232.4,199.8 L217.3,199.8 L217.3,209.5 L202.3,209.5 L202.3,177.2 L187.3,177.2 L187.3,186.9 L172.2,186.9 L172.2,177.2 L157.2,177.2 L157.2,199.8 L142.2,199.8 L142.2,186.9 L127.2,186.9 L127.2,203.1 L112.1,203.1 L112.1,216.0 L97.1,216.0 L97.1,225.7 L82.1,225.7 L82.1,235.4 L67.0,235.4 L67.0,225.7 L52.0,225.7 Z"/><polyline class="midline" points="52.0,216.0 67.0,216.0 67.0,225.7 82.1,225.7 82.1,216.0 97.1,216.0 97.1,206.3 112.1,206.3 112.1,193.4 127.2,193.4 127.2,175.6 142.2,175.6 142.2,188.5 157.2,188.5 157.2,165.9 172.2,165.9 172.2,175.6 187.3,175.6 187.3,165.9 202.3,165.9 202.3,198.2 217.3,198.2 217.3,188.5 232.4,188.5 232.4,217.6 247.4,217.6 247.4,248.3 262.4,248.3 262.4,275.8 277.5,275.8 277.5,264.5 292.5,264.5 292.5,245.1 307.5,245.1 307.5,237.0 322.5,237.0 322.5,266.1 337.6,266.1 337.6,245.1 352.6,245.1 352.6,227.3 367.6,227.3 367.6,216.0 382.7,216.0 382.7,191.8 397.7,191.8 397.7,174.0 412.7,174.0 412.7,196.6 427.8,196.6 427.8,162.7 442.8,162.7 442.8,186.9 457.8,186.9 457.8,196.6 472.8,196.6 472.8,228.9 487.9,228.9 487.9,204.7 502.9,204.7 502.9,193.4 517.9,193.4 517.9,172.4 533.0,172.4 533.0,149.8 548.0,149.8 548.0,186.9 563.0,186.9 563.0,149.8 578.1,149.8 578.1,162.7 593.1,162.7 593.1,133.6 608.1,133.6 608.1,141.7 623.2,141.7 623.2,149.8 638.2,149.8 638.2,141.7 653.2,141.7 653.2,153.0 668.2,153.0 668.2,133.6 683.3,133.6 683.3,120.7 698.3,120.7 698.3,114.2 713.3,114.2 713.3,138.5 728.4,138.5 728.4,120.7 743.4,120.7 743.4,146.5 758.4,146.5 758.4,127.2 773.5,127.2 773.5,114.2 788.5,114.2 788.5,140.1 803.5,140.1 803.5,128.8 818.5,128.8 818.5,140.1 833.6,140.1 833.6,162.7 848.6,162.7 848.6,128.8 863.6,128.8 863.6,122.3 878.7,122.3 878.7,153.0 893.7,153.0 893.7,122.3 908.7,122.3 908.7,102.9 923.8,102.9 923.8,112.6 938.8,112.6 938.8,130.4 953.8,130.4 953.8,122.3 968.8,122.3 968.8,143.3 983.9,143.3 983.9,130.4 998.9,130.4 998.9,122.3 1013.9,122.3 1013.9,130.4 1029.0,130.4 1029.0,114.2 1044.0,114.2"/><line class="grid value" x1="52" x2="1044" y1="377.5" y2="377.5"/><text class="value" x="42" y="381.5" text-anchor="end">$100</text><line class="grid " x1="52" x2="1044" y1="345.2" y2="345.2"/><text class="" x="42" y="349.2" text-anchor="end">$105</text><line class="grid value" x1="52" x2="1044" y1="312.9" y2="312.9"/><text class="value" x="42" y="316.9" text-anchor="end">$110</text><line class="grid " x1="52" x2="1044" y1="280.6" y2="280.6"/><text class="" x="42" y="284.6" text-anchor="end">$115</text><line class="grid value" x1="52" x2="1044" y1="248.3" y2="248.3"/><text class="value" x="42" y="252.3" text-anchor="end">$120</text><line class="grid " x1="52" x2="1044" y1="216.0" y2="216.0"/><text class="" x="42" y="220.0" text-anchor="end">$125</text><line class="grid value" x1="52" x2="1044" y1="183.7" y2="183.7"/><text class="value" x="42" y="187.7" text-anchor="end">$130</text><line class="grid " x1="52" x2="1044" y1="151.4" y2="151.4"/><text class="" x="42" y="155.4" text-anchor="end">$135</text><line class="grid value" x1="52" x2="1044" y1="119.1" y2="119.1"/><text class="value" x="42" y="123.1" text-anchor="end">$140</text><line class="grid " x1="52" x2="1044" y1="86.8" y2="86.8"/><text class="" x="42" y="90.8" text-anchor="end">$145</text><line class="grid value" x1="52" x2="1044" y1="54.5" y2="54.5"/><text class="value" x="42" y="58.5" text-anchor="end">$150</text><line class="truth" x1="52" x2="1044" y1="119.1" y2="119.1"/><polygon class="tri sell hollow" data-i="0" points="59.5,230.8 54.7,221.9 64.4,221.9"><title>#1 Computer2 sold 1 @ $123.5</title></polygon><polygon class="tri buy hollow" data-i="1" points="74.5,210.9 69.7,219.8 79.4,219.8"><title>#2 Computer3 bought 1 @ $125</title></polygon><polygon class="tri buy hollow" data-i="2" points="89.6,201.2 84.7,210.1 94.4,210.1"><title>#3 Computer4 bought 1 @ $126.5</title></polygon><polygon class="tri sell hollow" data-i="5" points="134.7,192.0 129.8,183.1 139.5,183.1"><title>#6 Computer3 sold 1 @ $129.5</title></polygon><polygon class="tri sell hollow" data-i="7" points="164.7,182.3 159.9,173.4 169.6,173.4"><title>#8 Computer2 sold 1 @ $131</title></polygon><polygon class="tri buy hollow" data-i="8" points="179.8,159.2 174.9,168.1 184.6,168.1"><title>#9 Computer4 bought 1 @ $133</title></polygon><polygon class="tri sell hollow" data-i="9" points="194.8,186.1 186.3,170.6 203.2,170.6"><title>#10 Computer3 sold 3 @ $131</title></polygon><polygon class="tri sell hollow" data-i="11" points="224.8,208.7 216.4,193.2 233.3,193.2"><title>#12 Computer4 sold 3 @ $127.5</title></polygon><polygon class="tri sell hollow" data-i="12" points="239.9,237.8 231.4,222.2 248.3,222.2"><title>#13 Computer2 sold 3 @ $123</title></polygon><polygon class="tri sell hollow" data-i="13" points="254.9,266.9 246.5,251.3 263.4,251.3"><title>#14 Computer3 sold 3 @ $118.5</title></polygon><polygon class="tri buy hollow" data-i="16" points="300.0,230.3 295.2,239.2 304.8,239.2"><title>#17 Computer4 bought 1 @ $122</title></polygon><polygon class="tri sell hollow" data-i="17" points="315.0,257.2 306.6,241.6 323.5,241.6"><title>#18 Computer2 sold 3 @ $120</title></polygon><polygon class="tri buy hollow" data-i="18" points="330.1,247.8 323.4,260.0 336.7,260.0"><title>#19 Computer3 bought 2 @ $119</title></polygon><polygon class="tri buy hollow" data-i="21" points="375.2,196.1 368.5,208.3 381.8,208.3"><title>#22 Computer4 bought 2 @ $127</title></polygon><polygon class="tri buy hollow" data-i="22" points="390.2,173.5 383.5,185.7 396.8,185.7"><title>#23 Computer2 bought 2 @ $130.5</title></polygon><polygon class="tri sell hollow" data-i="23" points="405.2,190.7 398.6,178.4 411.9,178.4"><title>#24 Computer3 sold 2 @ $130</title></polygon><polygon class="tri sell hollow" data-i="25" points="435.3,181.0 428.6,168.8 441.9,168.8"><title>#26 Computer4 sold 2 @ $131.5</title></polygon><polygon class="tri sell hollow" data-i="26" points="450.3,204.9 445.5,196.0 455.1,196.0"><title>#27 Computer3 sold 1 @ $127.5</title></polygon><polygon class="tri sell hollow" data-i="27" points="465.3,218.4 456.9,202.9 473.8,202.9"><title>#28 Computer2 sold 3 @ $126</title></polygon><polygon class="tri buy hollow" data-i="29" points="495.4,188.3 490.5,197.2 500.2,197.2"><title>#30 Computer4 bought 1 @ $128.5</title></polygon><polygon class="tri buy hollow" data-i="31" points="525.5,154.1 518.8,166.3 532.1,166.3"><title>#32 Computer2 bought 2 @ $133.5</title></polygon><polygon class="tri sell hollow" data-i="32" points="540.5,170.0 532.0,154.4 548.9,154.4"><title>#33 Computer3 sold 3 @ $133.5</title></polygon><polygon class="tri sell hollow" data-i="34" points="570.5,166.2 565.7,157.3 575.4,157.3"><title>#35 Computer2 sold 1 @ $133.5</title></polygon><polygon class="tri sell hollow" data-i="36" points="600.6,146.8 595.8,137.9 605.5,137.9"><title>#37 Computer4 sold 1 @ $136.5</title></polygon><polygon class="tri sell hollow" data-i="37" points="615.6,156.5 610.8,147.6 620.5,147.6"><title>#38 Computer3 sold 1 @ $135</title></polygon><polygon class="tri sell hollow" data-i="39" points="645.7,156.5 640.9,147.6 650.5,147.6"><title>#40 Computer2 sold 1 @ $135</title></polygon><polygon class="tri buy hollow" data-i="40" points="660.7,134.7 654.1,146.9 667.4,146.9"><title>#41 Computer4 bought 2 @ $136.5</title></polygon><polygon class="tri buy hollow" data-i="42" points="690.8,107.5 685.9,116.4 695.6,116.4"><title>#43 Computer3 bought 1 @ $141</title></polygon><polygon class="tri sell hollow" data-i="43" points="705.8,131.2 697.4,115.6 714.3,115.6"><title>#44 Computer2 sold 3 @ $139.5</title></polygon><polygon class="tri buy hollow" data-i="44" points="720.8,121.8 714.2,134.0 727.5,134.0"><title>#45 Computer3 bought 2 @ $138.5</title></polygon><polygon class="tri sell hollow" data-i="45" points="735.9,137.7 727.4,122.1 744.3,122.1"><title>#46 Computer4 sold 3 @ $138.5</title></polygon><polygon class="tri buy hollow" data-i="47" points="765.9,112.1 759.3,124.3 772.6,124.3"><title>#48 Computer3 bought 2 @ $140</title></polygon><polygon class="tri sell hollow" data-i="48" points="781.0,131.2 772.5,115.6 789.4,115.6"><title>#49 Computer4 sold 3 @ $139.5</title></polygon><polygon class="tri buy hollow" data-i="49" points="796.0,123.7 791.2,132.6 800.8,132.6"><title>#50 Computer2 bought 1 @ $138.5</title></polygon><polygon class="tri sell hollow" data-i="50" points="811.0,143.6 806.2,134.6 815.9,134.6"><title>#51 Computer3 sold 1 @ $137</title></polygon><polygon class="tri sell hollow" data-i="51" points="826.1,158.4 819.4,146.1 832.7,146.1"><title>#52 Computer4 sold 2 @ $135</title></polygon><polygon class="tri buy hollow" data-i="53" points="856.1,114.0 851.3,122.9 861.0,122.9"><title>#54 Computer2 bought 1 @ $140</title></polygon><polygon class="tri sell hollow" data-i="54" points="871.2,140.9 862.7,125.3 879.6,125.3"><title>#55 Computer3 sold 3 @ $138</title></polygon><polygon class="tri buy hollow" data-i="55" points="886.2,132.8 877.7,148.4 894.6,148.4"><title>#56 Computer4 bought 3 @ $136.5</title></polygon><polygon class="tri buy hollow" data-i="56" points="901.2,105.6 894.6,117.9 907.9,117.9"><title>#57 Computer2 bought 2 @ $141</title></polygon><polygon class="tri sell hollow" data-i="58" points="931.3,129.3 924.6,117.1 937.9,117.1"><title>#59 Computer4 sold 2 @ $139.5</title></polygon><polygon class="tri buy hollow" data-i="59" points="946.3,114.0 941.5,122.9 951.1,122.9"><title>#60 Computer3 bought 1 @ $140</title></polygon><polygon class="tri sell hollow" data-i="60" points="961.3,139.0 954.7,126.8 968.0,126.8"><title>#61 Computer2 sold 2 @ $138</title></polygon><polygon class="tri buy hollow" data-i="62" points="991.4,114.0 986.5,122.9 996.2,122.9"><title>#63 Computer4 bought 1 @ $140</title></polygon><polygon class="tri sell hollow" data-i="63" points="1006.4,137.1 1001.6,128.2 1011.3,128.2"><title>#64 Computer3 sold 1 @ $138</title></polygon><polygon class="tri buy hollow" data-i="64" points="1021.5,112.1 1014.8,124.3 1028.1,124.3"><title>#65 Computer2 bought 2 @ $140</title></polygon><polygon class="tri sell hollow" data-i="65" points="1036.5,132.5 1029.8,120.3 1043.1,120.3"><title>#66 Computer4 sold 2 @ $139</title></polygon><polygon class="tri buy filled" data-i="3" points="104.6,191.5 99.8,200.4 109.5,200.4"><title>#4 Computer1 bought 1 @ $128 (informed)</title></polygon><polygon class="tri buy filled" data-i="4" points="119.6,176.7 113.0,188.9 126.3,188.9"><title>#5 Computer1 bought 2 @ $130 (informed)</title></polygon><polygon class="tri buy filled" data-i="6" points="149.7,170.2 143.0,182.5 156.3,182.5"><title>#7 Computer1 bought 2 @ $131 (informed)</title></polygon><polygon class="tri buy filled" data-i="10" points="209.8,181.8 205.0,190.7 214.7,190.7"><title>#11 Computer1 bought 1 @ $129.5 (informed)</title></polygon><polygon class="tri buy filled" data-i="14" points="269.9,259.4 265.1,268.3 274.8,268.3"><title>#15 Computer1 bought 1 @ $117.5 (informed)</title></polygon><polygon class="tri buy filled" data-i="15" points="285.0,247.8 278.3,260.0 291.6,260.0"><title>#16 Computer1 bought 2 @ $119 (informed)</title></polygon><polygon class="tri buy filled" data-i="19" points="345.1,228.4 338.4,240.6 351.7,240.6"><title>#20 Computer1 bought 2 @ $122 (informed)</title></polygon><polygon class="tri buy filled" data-i="20" points="360.1,210.9 355.3,219.8 365.0,219.8"><title>#21 Computer1 bought 1 @ $125 (informed)</title></polygon><polygon class="tri buy filled" data-i="24" points="420.2,174.8 411.8,190.4 428.7,190.4"><title>#25 Computer1 bought 3 @ $130 (informed)</title></polygon><polygon class="tri buy filled" data-i="28" points="480.4,209.0 473.7,221.3 487.0,221.3"><title>#29 Computer1 bought 2 @ $125 (informed)</title></polygon><polygon class="tri buy filled" data-i="30" points="510.4,173.5 503.8,185.7 517.1,185.7"><title>#31 Computer1 bought 2 @ $130.5 (informed)</title></polygon><polygon class="tri buy filled" data-i="33" points="555.5,165.1 547.1,180.7 564.0,180.7"><title>#34 Computer1 bought 3 @ $131.5 (informed)</title></polygon><polygon class="tri buy filled" data-i="35" points="585.6,142.5 577.1,158.1 594.0,158.1"><title>#36 Computer1 bought 3 @ $135 (informed)</title></polygon><polygon class="tri buy filled" data-i="38" points="630.7,133.4 625.8,142.3 635.5,142.3"><title>#39 Computer1 bought 1 @ $137 (informed)</title></polygon><polygon class="tri buy filled" data-i="41" points="675.8,118.5 669.1,130.8 682.4,130.8"><title>#42 Computer1 bought 2 @ $139 (informed)</title></polygon><polygon class="tri buy filled" data-i="46" points="750.9,128.2 744.3,140.5 757.6,140.5"><title>#47 Computer1 bought 2 @ $137.5 (informed)</title></polygon><polygon class="tri buy filled" data-i="52" points="841.1,142.5 832.6,158.1 849.5,158.1"><title>#53 Computer1 bought 3 @ $135 (informed)</title></polygon><polygon class="tri sell filled" data-i="57" points="916.2,117.7 911.4,108.8 921.1,108.8"><title>#58 Computer1 sold 1 @ $141 (informed)</title></polygon><polygon class="tri buy filled" data-i="61" points="976.4,126.9 971.5,135.8 981.2,135.8"><title>#62 Computer1 bought 1 @ $138 (informed)</title></polygon><text class="truth-label" x="58" y="112.1" text-anchor="start">True value $140</text><text x="52" y="410">First trade</text><text x="1044" y="410" text-anchor="end">Last trade</text><g class="lg "><polygon class="tri buy hollow" points="52.0,14.5 46.8,24.1 57.2,24.1"/><text x="66" y="24">Buy</text></g><g class="lg "><polygon class="tri sell hollow" points="109.0,25.5 103.8,15.9 114.2,15.9"/><text x="123" y="24">Sell</text></g><g class="lg "><rect class="band" x="166" y="15" width="14" height="10"/><text x="187" y="24">Bid to ask</text></g><g class="lg lg-informed"><polygon class="tri buy filled" points="279.0,14.5 273.8,24.1 284.2,24.1"/><text x="293" y="24">Informed</text></g></svg>
+        <!-- /figure 1 -->
+        <figcaption><span><b>Figure 1.</b> A two-minute practice heat, replayed. Each triangle is a trade. At the
+            bell the true value appears, and the trades of the one trader who knew it are filled in. The band is the
+            bid&ndash;ask spread.</span>
+          <button type="button" class="replay" id="replay" hidden>Replay</button></figcaption>
       </figure>
+      <script>
+        // Hide the finished figure for the moment it takes the replay script to load, so it does not flash
+        // complete before replaying. Opened from disk, or with motion turned off, the finished figure stays.
+        (function () {
+          var f = document.getElementById('figure1');
+          if (location.protocol === 'file:' || !('IntersectionObserver' in window) || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          f.classList.add('wait');
+          setTimeout(function () { f.classList.remove('wait'); }, 2500);
+        })();
+      </script>
 
-      <section id="overview">
-        <p>A stock is worth $100 or $130, picked at random. The starting fair price is $115.</p>
-        <p>Students are assigned one of three roles:</p>
-        <div class="cols">
-          <div>
-            <h3>Market maker</h3>
-            <ul>
-              <li>Always shows a bid and an ask, at most $6 apart.</li>
-              <li>Buys at the bid and sells at the ask. Other traders take those prices as given.</li>
-              <li>Profit is based on earning the spread.</li>
-              <li>Identity is public.</li>
-            </ul>
-            <a class="btn soft" href="trading-game/play.html?practice=mm">Practice as a market maker</a>
-          </div>
-          <div>
+      <section class="part" id="roles">
+        <h2>Three roles</h2>
+        <p class="intro">The stock is worth $100 to $150 in $10 steps, each value equally likely, so trading starts
+          near $125. Every heat deals three roles.</p>
+        <div class="roles">
+          <article>
+            <p class="who">One to three per heat</p>
             <h3>Informed trader</h3>
-            <ul>
-              <li>Knows the true value from the beginning.</li>
-              <li>Profits by trading toward it without letting others know.</li>
-              <li>Identity is private.</li>
-            </ul>
-            <a class="btn soft" href="trading-game/play.html?practice=informed">Practice as an informed trader</a>
-          </div>
-          <div>
-            <h3>Noise trader</h3>
-            <ul>
-              <li>Knows only the 50/50 odds.</li>
-              <li>Must still trade on most turns.</li>
-              <li>Learns from other's trades.</li>
-            </ul>
-            <a class="btn soft" href="trading-game/play.html?practice=noise">Practice as a noise trader</a>
-          </div>
-        </div>
-        <p style="margin-top:18px">Prices move as market makers read the order flow. The game is zero-sum.</p>
-      </section>
-
-      <section id="join">
-        <h2>Joining</h2>
-        <ol>
-          <li>Open the game on a laptop or phone.</li>
-          <li>Enter your first name and the four-letter room code.</li>
-          <li>You're assigned a role when the round starts. Keep it to yourself.</li>
-          <li>If you lose connection, reopen the link. Your role and position are restored.</li>
-        </ol>
-        <p class="enter"><a class="btn primary" href="trading-game/play.html">Enter the game</a></p>
-      </section>
-
-      <section id="rules">
-        <h2>Rules</h2>
-        <div class="cols two">
-          <div>
-            <h3>Traders</h3>
-            <ul>
-              <li>Trade in order for a set number of rounds.</li>
-              <li>On your turn: buy or sell 1 to 3 shares, or play a pass card. </li>
-              <li>Buy at the best ask, sells at the best bid. If both market makers show the same price, the
-                trader chooses.</li>
-              <li>No negotiation. The whole order fills at the quoted price.</li>
-              <li>Short positions are allowed.</li>
-            </ul>
-          </div>
-          <div>
-            <h3>Market makers</h3>
-            <ul>
-              <li>Post an opening quote before the first turn.</li>
-              <li>Always post a quote.</li>
-              <li>Quotes are frozen while a trader decides.</li>
-              <li>After each trade there is a short quote window.</li>
-              <li>Quotes may be changed at any time, with changes landing after the current trader.</li>
-            </ul>
-          </div>
+            <p class="what">Told the value. Buys below it and sells above it, in full view of everyone.</p>
+            <a class="btn soft" href="trading-game/continuous.html?practice=informed">Practice as an informed trader</a>
+          </article>
+          <article>
+            <p class="who">Everyone else</p>
+            <h3>Uninformed trader</h3>
+            <p class="what">Knows only the six possible values. Watches who trades, and which way.</p>
+            <a class="btn soft" href="trading-game/continuous.html?practice=noise">Practice as an uninformed trader</a>
+          </article>
+          <article class="mm">
+            <p class="who">Two bots, or students</p>
+            <h3>Market maker</h3>
+            <p class="what">Quotes a bid and an ask and takes the other side of every trade. Learns from the flow,
+              as in Glosten and Milgrom.</p>
+            <a class="btn soft" href="trading-game/continuous.html?practice=mm">Practice as a market maker</a>
+          </article>
         </div>
       </section>
 
-      <!-- <section id="scoring">
-        <h2>Scoring</h2>
-        <ul>
-          <li>Everyone starts with zero shares and zero cash.</li>
-          <li>During play, profit is shown two ways: cash + shares × 100, and cash + shares × 130.</li>
-          <li>At the reveal: the true value, who was informed, profit at the true value, and rank within role.</li>
-        </ul>
-      </section> -->
-
-
-      <section id="continuous">
-        <h2>Continuous mode</h2>
-        <p>A second version of the game built to feel like an electronic trading competition such as the Rotman
-          International Trading Competition. Same informed and uninformed roles, but:</p>
-        <ul>
-          <li><b>Six possible values.</b> The stock is worth $100 to $150 in $10 steps, equally likely, so the price
-            keeps moving instead of settling at one of two answers.</li>
-          <li><b>No turns.</b> A heat runs on a visible clock and anyone can trade whenever they like, as often as they
-            like.</li>
-          <li><b>Bot market makers.</b> Two bots always quote. They move their prices in the direction of every trade
-            and lean against their inventory, so large orders move the market against you.</li>
-          <li><b>Commissions and order-size limits</b>, set by the host and shown on screen, with an optional position
-            limit.</li>
-          <li><b>News.</b> The host can release headlines and noisy analyst hints mid-heat; hints also move the
-            bots.</li>
-          <li><b>Competition scoring.</b> Rank within each heat, averaged across heats on a season leaderboard.</li>
-        </ul>
-        <p class="enter"><a class="btn primary" href="trading-game/continuous.html">Open continuous mode</a>
-          <a class="btn soft" href="trading-game/continuous.html?practice=noise">Practice as a trader</a>
-          <a class="btn soft" href="trading-game/continuous.html?practice=informed">Practice as an informed trader</a></p>
+      <section class="part" id="heat">
+        <h2>How a heat runs</h2>
+        <div class="steps">
+          <article>
+            <span class="n">1</span>
+            <h3>Join</h3>
+            <p>A laptop or a phone, a first name, and the room code.</p>
+          </article>
+          <article>
+            <span class="n">2</span>
+            <h3>Deal</h3>
+            <p>Everyone gets a private role card. The informed traders see the value on theirs.</p>
+          </article>
+          <article>
+            <span class="n">3</span>
+            <h3>Trade</h3>
+            <p>Until the bell, anyone can buy or sell at the best quote as often as they like. Quotes move with
+              every order, and the host can release news.</p>
+          </article>
+          <article>
+            <span class="n">4</span>
+            <h3>Reveal</h3>
+            <p>The value is shown and everyone is ranked on profit. Ranks are averaged over the heats and the lowest
+              average wins, as at the Rotman International Trading Competition.</p>
+          </article>
+        </div>
       </section>
 
-      <section id="instructors">
-        <h2>Instructors and Hosts</h2>
-        <ul>
-          <li>One person hosts and does not trade. Choose "Start a game" to get a room code.</li>
-          <li>The host screen deals roles, runs turns, shows every position, and exports the trade log.</li>
-          <li>Settings can be customized.</li>
-        </ul>
-        <table>
-          <thead>
-            <tr>
-              <th>Setting</th>
-              <th>Default</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>Rounds</td>
-              <td>6</td>
-            </tr>
-            <tr>
-              <td>Passes allowed per trader</td>
-              <td>2</td>
-            </tr>
-            <tr>
-              <td>Maximum shares per order</td>
-              <td>3</td>
-            </tr>
-            <tr>
-              <td>Maximum spread</td>
-              <td>$6</td>
-            </tr>
-            <tr>
-              <td>Quote window</td>
-              <td>3 seconds</td>
-            </tr>
-            <tr>
-              <td>Market makers</td>
-              <td>2</td>
-            </tr>
-            <tr>
-              <td>Informed traders</td>
-              <td>1 to 3, drawn at random</td>
-            </tr>
-          </tbody>
-        </table>
+      <section class="part" id="instructors">
+        <h2>For instructors</h2>
+        <p class="instr">One browser hosts and does not trade. It deals the roles, runs the clock and exports every
+          trade as a CSV. Roles and the true value stay hidden until asked for, so the host screen can be
+          projected.</p>
+        <p class="tcap"><b>Table 1.</b> Defaults, set before each heat.</p>
+        <dl class="defaults">
+          <div><dt>Heat</dt><dd>3 minutes</dd></div>
+          <div><dt>Informed traders</dt><dd>1 to 3, drawn at random</dd></div>
+          <div><dt>Market makers</dt><dd>2 bots, or students</dd></div>
+          <div><dt>Order size</dt><dd>1 to 3 shares</dd></div>
+          <div><dt>Fee</dt><dd>$0.20 a share</dd></div>
+          <div><dt>Tick</dt><dd>$0.50</dd></div>
+          <div><dt>Analyst notes</dt><dd>right 75% of the time</dd></div>
+          <div><dt>Position limit</dt><dd>none</dd></div>
+        </dl>
+      </section>
+
+      <section class="part" id="reference">
+        <h2>Reference</h2>
+        <p class="ref">Glosten, L. R., and P. R. Milgrom (1985). Bid, ask and transaction prices in a specialist
+          market with heterogeneously informed traders. <i>Journal of Financial Economics</i> 14(1), 71&ndash;100.
+          <a href="https://doi.org/10.1016/0304-405X(85)90044-3">doi:10.1016/0304-405X(85)90044-3</a></p>
       </section>
     </main>
 
-    <footer>
-      © <span id="y"></span> Brian Roseman
+    <footer class="page-foot">
+      <span>Still in testing. Expect rough edges.</span>
+      <span class="spacer"></span>
+      <div class="theme-seg" id="themeSeg" role="group" aria-label="light or dark">
+        <button type="button" data-theme="light" title="Light mode">&#9728; Light</button>
+        <button type="button" data-theme="dark" title="Dark mode">&#9790; Dark</button>
+      </div>
+      <span>&copy; <span id="y"></span> Brian Roseman</span>
     </footer>
   </div>
-  <script>document.getElementById('y').textContent = new Date().getFullYear();</script>
+
+  <script type="module">
+    // Figure 1 is drawn by the game's own chart from a recorded practice heat (trading-game/sample-heat.js)
+    // and replayed once when it comes into view: the trades arrive on the heat's own clock, shown as the
+    // traders saw them, and at the bell the true value and the informed trader's trades are revealed.
+    import { drawChart } from './trading-game/chart.js';
+    import heat, { tape } from './trading-game/sample-heat.js';
+
+    const NS = 'http://www.w3.org/2000/svg';
+    const plate = document.getElementById('figure1'), svg = document.getElementById('fig1'), button = document.getElementById('replay');
+    const informed = new Set(heat.informed);
+    let frame = 0, bell = 0, drawnWidth = 0;
+
+    function draw() {
+      const w = Math.round(svg.getBoundingClientRect().width) || 1060, h = Math.round(Math.max(250, Math.min(420, w * 0.4)));
+      drawChart(svg, tape, { informed, trueValue: heat.value, values: heat.values, maxQty: 3, width: w, height: h });
+      drawnWidth = w;
+      return { w, h };
+    }
+
+    function finished() {
+      cancelAnimationFrame(frame); clearTimeout(bell);
+      svg.classList.remove('live');
+      draw();
+      plate.classList.remove('wait');
+      button.hidden = false;
+    }
+
+    function replay() {
+      cancelAnimationFrame(frame); clearTimeout(bell);
+      const { w, h } = draw();
+      const make = (name, attrs) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+      // the quotes are uncovered from the left as the trades arrive
+      const cover = make('rect', { x: 0, y: 0, width: 0, height: h });
+      const clip = make('clipPath', { id: 'fig1-clip' }); clip.append(cover);
+      const quotes = make('g', { 'clip-path': 'url(#fig1-clip)' });
+      const band = svg.querySelector('.band');
+      svg.insertBefore(quotes, band); quotes.append(band, svg.querySelector('.midline'));
+      const clock = make('text', { class: 'fig-clock', x: w - 16, y: 25, 'text-anchor': 'end' });
+      svg.append(clip, clock);
+      const marks = [...svg.querySelectorAll('polygon.tri[data-i]')].sort((a, b) => a.dataset.i - b.dataset.i);
+      const left = 52, slot = (w - left - 16) / tape.length;   // the chart's own margins
+      svg.classList.add('live'); plate.classList.remove('wait'); button.hidden = true;
+      const duration = 7000, start = performance.now();
+      let shown = 0;
+      const step = now => {
+        const p = Math.min(1, (now - start) / duration), secs = p * heat.seconds;
+        while (shown < tape.length && (p === 1 || tape[shown].t <= secs)) marks[shown++].classList.add('on');
+        cover.setAttribute('width', p === 1 ? w : left + slot * shown);
+        const remaining = Math.ceil(heat.seconds - secs);
+        clock.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, '0')}`;
+        if (p < 1) { frame = requestAnimationFrame(step); return; }
+        bell = setTimeout(() => { svg.classList.remove('live'); clock.remove(); button.hidden = false; }, 500);
+      };
+      frame = requestAnimationFrame(step);
+    }
+
+    button.addEventListener('click', replay);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) finished();
+    else {
+      const seen = new IntersectionObserver(entries => {
+        if (!entries[0].isIntersecting) { plate.classList.remove('wait'); return; }
+        seen.disconnect(); replay();
+      }, { threshold: 0.35 });
+      seen.observe(plate);
+    }
+    // a new width needs a new drawing (a phone's address bar changes only the height, which does not)
+    let resized;
+    addEventListener('resize', () => { clearTimeout(resized); resized = setTimeout(() => { if (Math.round(svg.getBoundingClientRect().width) !== drawnWidth) finished(); }, 150); });
+  </script>
+  <script>
+    document.getElementById('y').textContent = new Date().getFullYear();
+    (function () {
+      var root = document.documentElement, seg = document.getElementById('themeSeg');
+      function cur() { var t = root.getAttribute('data-theme'); return t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); }
+      function paint() { var c = cur(); seg.querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', b.dataset.theme === c); }); }
+      seg.addEventListener('click', function (e) {
+        var b = e.target.closest('button'); if (!b) return;
+        root.setAttribute('data-theme', b.dataset.theme);
+        try { localStorage.setItem('br.theme', b.dataset.theme); } catch (e) { }
+        paint();
+      });
+      paint();
+    })();
+  </script>
 </body>
 
 </html>

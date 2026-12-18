@@ -1,6 +1,6 @@
-// creferee.js — the host's game loop for CONTINUOUS MODE. Runs only in the host's browser.
+// creferee.js — the host's game loop. Runs only in the host's browser.
 //
-// Same shape as referee.js: it never touches Firebase directly, is given a tiny `db` adapter
+// It never touches Firebase directly: it is given a tiny `db` adapter
 // ({ update(pathsToValues), pushKey(), now() }) and is fed mirrors of the database through sync().
 // Rule decisions live in cengine.js; this file sequences them and runs the market makers (bots,
 // or students' quotes), the per-trader cooldown and the clock.

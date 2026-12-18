@@ -1,6 +1,7 @@
-// cpractice.js — solo practice for CONTINUOUS MODE. The bots already make the market; this
-// adds a few dummy traders who hit the quotes at random so the tape and chart are not empty,
-// and auto-reveals when the clock runs out. Nothing is saved.
+// cpractice.js — solo practice: you and four computer traders play one short heat in this tab.
+// The computer traders are not all alike. The one dealt the informed role trades on what it
+// knows and the rest trade at random, so the order flow carries the same signal it does in a
+// real room. The heat reveals itself when the clock runs out. Nothing is saved.
 
 import * as C from './cengine.js';
 
@@ -10,18 +11,49 @@ export function dummyPlayers() {
   return Object.fromEntries(DUMMY_NAMES.map((name, i) => [`dummy${i + 1}`, { name, online: true }]));
 }
 
-export const PRACTICE_SETTINGS = Object.freeze({ ...C.DEFAULT_SETTINGS, heatSeconds: 120 });
+// A two-minute heat. The bots are told that a tenth of the order flow is informed, which makes them
+// slow enough to learn that a value far from $125 takes most of a minute to be priced in: time to
+// read who is trading and act on it. (Simulated: copying the one-way trader earns a little,
+// clicking at random loses, and a market maker who never moves the quote is run over.)
+export const PRACTICE_SETTINGS = Object.freeze({ ...C.DEFAULT_SETTINGS, heatSeconds: 120, botMu: 0.1 });
+
+// How long a computer trader waits between orders, in milliseconds: [shortest, longest].
+export const PACE = Object.freeze({ informed: [3500, 6500], noise: [5000, 11000] });
 
 /**
- * Drive the dummies against a referee wired to `db`. role: 'noise' | 'informed' | 'mm' for the human (youUid).
- * As a market maker you quote alone (no bots) and one of the dummies is informed.
- * schedule/cancel/rng are injectable for tests.
+ * The order a computer trader sends when its turn comes up, or null to sit this one out.
+ *  - informed: buys while the best ask plus the fee is below the value, sells while the best bid
+ *    less the fee is above it, and otherwise waits. It never trades the wrong way, which is what
+ *    gives it away to anyone watching who trades.
+ *  - uninformed ('noise'): buys or sells at random, leaning back toward flat once its position is large.
+ * Pure, so it can be unit-tested.
  */
-export function runPractice({ db, referee, code, youUid, role, settings = {}, rng = Math.random, schedule = setTimeout, cancel = clearTimeout }) {
+export function dummyOrder({ role, trueValue, quotes, shares = 0, settings = C.DEFAULT_SETTINGS, rng = Math.random }) {
+  const qty = 1 + Math.floor(rng() * Math.min(3, settings.maxOrder));
+  if (role === 'informed') {
+    if (trueValue == null) return null;
+    const { bestBid, bestAsk } = C.bestQuotes(quotes || {});
+    if (bestAsk != null && bestAsk + settings.commission < trueValue) return { side: 'buy', qty };
+    if (bestBid != null && bestBid - settings.commission > trueValue) return { side: 'sell', qty };
+    return null;
+  }
+  const cap = settings.posLimit > 0 ? settings.posLimit / 2 : 10;
+  const flatten = Math.abs(shares) >= cap && rng() < 0.7;
+  const side = flatten ? (shares > 0 ? 'sell' : 'buy') : (rng() < 0.5 ? 'buy' : 'sell');
+  return { side, qty };
+}
+
+/**
+ * Drive the computer traders against a referee wired to `db`. role: 'noise' | 'informed' | 'mm' for the human (youUid).
+ * Exactly one trader knows the value: you when you practise as the informed trader, otherwise one
+ * of the computers. As a market maker you quote alone (no bots).
+ * pace/schedule/cancel/rng are injectable for tests.
+ */
+export function runPractice({ db, referee, code, youUid, role, settings = {}, pace = PACE, rng = Math.random, schedule = setTimeout, cancel = clearTimeout }) {
   const base = `rooms/${code}`;
   const s = C.normalizeSettings({
     ...PRACTICE_SETTINGS, ...settings, practice: false,
-    minInformed: role === 'noise' ? 0 : 1, maxInformed: 1,
+    minInformed: 1, maxInformed: 1,
     makers: role === 'mm' ? 'humans' : 'bots', numMM: 1,
   });
   const timers = new Set();
@@ -43,19 +75,19 @@ export function runPractice({ db, referee, code, youUid, role, settings = {}, rn
     timers.clear();
   }
 
-  // each dummy trades at a random moment, then schedules its next trade
+  // each computer trader acts at a random moment, then schedules its next turn
   function dummyLoop(uid) {
     const room = db.read(base);
     if (!room?.meta || room.meta.phase !== C.PHASES.TRADING) return;
+    const dummyRole = room.host?.roles?.[uid] === 'informed' ? 'informed' : 'noise';
     if (!room.requests?.orders?.[uid]) {
-      const pos = room.public?.positions?.[uid] || { shares: 0 };
-      // lean toward flattening a big position so the dummies do not pile up at the limit
-      const cap = s.posLimit > 0 ? s.posLimit / 2 : 10;
-      const flatten = Math.abs(pos.shares) >= cap && rng() < 0.7;
-      const side = flatten ? (pos.shares > 0 ? 'sell' : 'buy') : (rng() < 0.5 ? 'buy' : 'sell');
-      db.set(`${base}/requests/orders/${uid}`, { side, qty: rand(1, Math.min(3, s.maxOrder)), turnNo: room.meta.round || 1, ts: db.now() });
+      const o = dummyOrder({
+        role: dummyRole, trueValue: room.host?.trueValue, quotes: room.public?.quotes,
+        shares: room.public?.positions?.[uid]?.shares || 0, settings: s, rng,
+      });
+      if (o) db.set(`${base}/requests/orders/${uid}`, { ...o, turnNo: room.meta.round || 1, ts: db.now() });
     }
-    delay(rand(1500, 4500), () => dummyLoop(uid));
+    delay(rand(...pace[dummyRole]), () => dummyLoop(uid));
   }
 
   function react(room) {
@@ -63,7 +95,7 @@ export function runPractice({ db, referee, code, youUid, role, settings = {}, rn
     const phase = room.meta.phase;
     const heat = room.meta.round || 1;
     if (phase === C.PHASES.TRADING) {
-      for (const uid of Object.keys(dummyPlayers())) once(`loop:${heat}:${uid}`, rand(800, 3000), () => dummyLoop(uid));
+      for (const uid of Object.keys(dummyPlayers())) once(`loop:${heat}:${uid}`, rand(1000, 4000), () => dummyLoop(uid));
     }
     if (phase === C.PHASES.ENDED) once(`reveal:${heat}`, 800, () => referee.reveal().catch(() => {}));
   }

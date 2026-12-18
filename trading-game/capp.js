@@ -1,4 +1,4 @@
-// capp.js — browser wiring for CONTINUOUS MODE: Firebase, routing between screens, rendering.
+// capp.js — browser wiring: Firebase, routing between screens, rendering.
 // Game rules live in cengine.js; the host's loop (bots, clock, fills) lives in creferee.js.
 
 import * as C from './cengine.js';
@@ -154,7 +154,7 @@ async function joinRoom(code, name) {
   code = code.toUpperCase().trim();
   const meta = await io.get(`rooms/${code}/meta`);
   if (!meta) throw new Error('No game found with that room code.');
-  if (meta.mode !== C.MODE) throw new Error('That room is a turn-based game. Open the Trading Game page and join there.');
+  if (meta.mode !== C.MODE) throw new Error('That room code is from an older version of the game. Ask the host for a new one.');
   if (meta.hostUid === S.uid) {       // the instructor coming back on the same device
     LS.set('tgc.hostRoom', code);
     return enterRoom(code, 'host');
@@ -230,10 +230,15 @@ function enterRoom(code, mode) {
 
 // ---------- practice mode (no Firebase: everything runs in this tab) ----------
 
-const ROLE_LABEL = { noise: 'an uninformed trader', informed: 'an informed trader', mm: 'the market maker' };
+// what each practice heat sets up, and what to look for
+const PRACTICE_BRIEF = {
+  noise: 'You are an uninformed trader. One of the four computer traders knows the value: work out which from time & sales.',
+  informed: 'You are the informed trader. The four computer traders trade at random, and the bots learn from every order.',
+  mm: 'You are the only market maker. One of the four computer traders knows the value, so watch for one-sided orders.',
+};
 
 async function enterPractice(role) {
-  if (!ROLE_LABEL[role]) role = 'noise';
+  if (!PRACTICE_BRIEF[role]) role = 'noise';
   const db = createLocalDb();
   io = localIo(db);
   S.uid = 'you'; S.name = 'You'; S.practiceRole = role;
@@ -248,9 +253,7 @@ async function enterPractice(role) {
 }
 
 function renderPracticeBar() {
-  const secs = S.practice?.settings.heatSeconds || 120;
-  const who = S.practiceRole === 'mm' ? 'quoting alone for four dummy traders, one of whom knows the value' : 'against two bot market makers and four dummy traders';
-  $('#practiceText').textContent = `Practice mode. You are ${ROLE_LABEL[S.practiceRole]}, ${who}. One ${C.fmtClock(secs * 1000)} heat. Nothing is saved.`;
+  $('#practiceText').textContent = `Practice. ${PRACTICE_BRIEF[S.practiceRole]} Nothing is saved.`;
   $('#btnPracticeAgain').textContent = S.meta?.phase === C.PHASES.REVEAL ? 'Play again' : 'Restart';
 }
 
@@ -280,7 +283,7 @@ function bindStatic() {
     const name = $('#joinName').value.trim();
     const code = $('#joinCode').value.trim().toUpperCase();
     $('#joinErr').textContent = '';
-    if (name.length < 1) return ($('#joinErr').textContent = 'Please enter your name.');
+    if (name.length < 1) return ($('#joinErr').textContent = 'Enter your name.');
     if (!/^[A-Z]{4}$/.test(code)) return ($('#joinErr').textContent = 'Room codes are four letters.');
     try { await joinRoom(code, name); }
     catch (err) { $('#joinErr').textContent = err.message; }
@@ -296,7 +299,7 @@ function bindStatic() {
     if (/^[A-Z]{4}$/.test(code)) location.search = `?board=${code}`;
   });
   $('#btnLeave').addEventListener('click', () => {
-    if (S.mode === 'host' && !confirm('Leave the host screen? Trading pauses until a host screen is open again. You can come back by hosting from this same browser, or by joining with the room code.')) return;
+    if (S.mode === 'host' && !confirm('Leave the host screen? Trading stops until it is open again. To come back, enter the room code in this browser.')) return;
     leave();
   });
   $('#btnPracticeAgain').addEventListener('click', () => { if (S.practice) S.practice.restart().catch(err => toast(err.message, 'error')); });
@@ -340,7 +343,7 @@ function bindStatic() {
     const b = ev.target.closest('button[data-q]'); if (!b) return;
     const s = settings();
     const base = currentQuoteInputs();
-    if (!C.validateQuote(base, s).ok) return ($('#mmMsg').textContent = 'Type a valid bid and ask first, then use the buttons to nudge them.');
+    if (!C.validateQuote(base, s).ok) return ($('#mmMsg').textContent = 'Enter a valid bid and ask first.');
     const q = { up: () => C.shiftQuote(base, 1, s), down: () => C.shiftQuote(base, -1, s), widen: () => C.widenQuote(base, s), narrow: () => C.narrowQuote(base, s) }[b.dataset.q]();
     postQuote(q);
   });
@@ -350,6 +353,9 @@ function bindStatic() {
   });
 
   setInterval(tick, 100);
+  // the charts size themselves to their width on screen, so redraw after a resize or a rotation
+  let resizeTimer = null;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(render, 150); });
 }
 
 // ---------- market maker actions ----------
@@ -428,7 +434,7 @@ function handleNews() {
   if (S.lastNewsTs === null) { S.lastNewsTs = latest?.ts || 0; return; }
   if (latest && latest.ts > S.lastNewsTs) {
     S.lastNewsTs = latest.ts;
-    if (S.mode !== 'host') toast(`News: ${latest.text}`, latest.kind === 'hint' ? 'good' : '');
+    if (S.mode !== 'host') toast(`${latest.kind === 'hint' ? 'Analyst' : 'News'}: ${latest.text}`, latest.kind === 'hint' ? 'good' : '');
   }
 }
 
@@ -464,7 +470,7 @@ async function startHeat() {
   $('#hostErr').textContent = '';
   const s = readSettingsForm();
   const players = Object.keys(S.players).filter(u => u !== S.uid);
-  if (players.length < 1) return ($('#hostErr').textContent = 'You need at least one player before starting.');
+  if (players.length < 1) return ($('#hostErr').textContent = 'Nobody has joined yet.');
   const fixedMMs = [...S.hostPicks].filter(u => players.includes(u));
   if (s.makers === 'humans') {
     if (players.length < 2) return ($('#hostErr').textContent = 'Student market makers need at least two players: one to quote and one to trade.');
@@ -498,7 +504,7 @@ function downloadCsv() {
   const blob = new Blob([csv], { type: 'text/csv' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `continuous-${S.code}-heat${heatNo()}.csv`;
+  a.download = `trading-game-${S.code}-heat${heatNo()}.csv`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -518,7 +524,7 @@ function renderConn() {
   const el = $('#connNotice');
   if (!S.connected) { el.textContent = 'Connection lost. Reconnecting…'; el.hidden = false; return; }
   if (S.mode === 'player' && S.meta && S.meta.hostOnline === false && S.meta.phase !== C.PHASES.LOBBY) {
-    el.textContent = 'The host screen is closed, so orders are not being filled until the instructor reopens it.'; el.hidden = false; return;
+    el.textContent = 'The host screen is closed. Orders will fill when it reopens.'; el.hidden = false; return;
   }
   el.hidden = true;
 }
@@ -543,11 +549,13 @@ function clockUrgent() {
 function bannerHtml(opts = {}) {
   const phase = S.meta.phase;
   let klass = 'turn-banner', main = '', extra = '';
+  // drawn with its text: the banner is rebuilt on every render and tick() only runs every 100 ms
+  const clock = `<span class="clock inline${clockUrgent() ? ' urgent' : ''}" data-clock>${clockText()}</span>`;
   switch (phase) {
     case C.PHASES.LOBBY: main = 'Waiting for the host to start the heat.'; break;
-    case C.PHASES.TRADING: klass += ' mine'; main = `Market open <span class="clock inline" data-clock></span>`; extra = `Heat ${heatNo()} · trade whenever you like until the bell`; break;
-    case C.PHASES.PAUSED: main = 'Paused by the host'; extra = `<span class="clock inline" data-clock></span> remaining`; break;
-    case C.PHASES.ENDED: main = 'The bell has rung'; extra = 'Waiting for the host to reveal the true value.'; break;
+    case C.PHASES.TRADING: klass += ' mine'; main = `Market open ${clock}`; extra = `Heat ${heatNo()} · trade until the bell`; break;
+    case C.PHASES.PAUSED: main = 'Paused'; extra = `${clock} left`; break;
+    case C.PHASES.ENDED: main = 'The bell has rung'; extra = 'Waiting for the reveal.'; break;
     case C.PHASES.REVEAL: main = 'Results are in'; break;
   }
   if (opts.big) klass += ' big';
@@ -569,7 +577,7 @@ function quotesHtml() {
       <td class="num price bid${bidC}">${x.bid != null ? money(x.bid) : `<span class="muted">${none}</span>`}</td><td class="num price ask${askC}">${x.ask != null ? money(x.ask) : `<span class="muted">${none}</span>`}</td></tr>`;
   }).join('');
   const last = S.pub.last;
-  const lastTxt = last ? `Last ${money(last.price)} <span class="tiny muted">(${last.side === 'buy' ? 'buyer' : 'seller'} hit, ${plural(last.qty, 'share')})</span>` : 'No trades yet';
+  const lastTxt = last ? `Last ${money(last.price)} <span class="tiny muted">${plural(last.qty, 'share')} ${last.side === 'buy' ? 'bought' : 'sold'}</span>` : 'No trades yet';
   const nbbo = `<tr class="nbbo"><td>Best <span class="tiny muted">bid / ask</span></td>
       <td class="num price bid">${best.bestBid != null ? money(best.bestBid) : '—'}</td><td class="num price ask">${best.bestAsk != null ? money(best.bestAsk) : '—'}</td></tr>`;
   return `<table class="quotes"><thead><tr><th>Market makers</th><th class="num">Bid</th><th class="num">Ask</th></tr></thead><tbody>${rows}</tbody><tfoot>${nbbo}</tfoot></table>
@@ -603,7 +611,7 @@ function bookHtml(uid) {
   const pos = S.pub.positions?.[uid] || C.emptyPosition();
   const mark = C.pnlMark(pos, S.pub.quotes);
   const n = Math.abs(pos.shares);
-  const posTxt = pos.shares > 0 ? `Long ${plural(n, 'share')}` : pos.shares < 0 ? `Short ${plural(n, 'share')}` : 'Flat';
+  const posTxt = pos.shares > 0 ? `Long ${n}` : pos.shares < 0 ? `Short ${n}` : 'Flat';
   const limited = s.posLimit > 0;
   const pct = limited ? Math.min(100, Math.round(100 * n / s.posLimit)) : 0;
   const warn = limited && n >= s.posLimit;
@@ -616,14 +624,13 @@ function bookHtml(uid) {
     <div class="book">
       <div class="stat ${warn ? 'warn' : ''}"><div class="k">Shares</div><div class="v ${cls(pos.shares)}">${posTxt}</div>
         ${limitHtml}</div>
-      <div class="stat"><div class="k">Cash</div><div class="v ${cls(pos.cash)}">${signed(pos.cash)}</div><div class="tiny muted">includes fees paid: ${money(pos.fees || 0)}</div></div>
-      <div class="stat"><div class="k">P&amp;L at midquote</div><div class="v ${cls(mark)}">${mark == null ? '—' : signed(Number(mark.toFixed(2)))}</div><div class="tiny muted">marked to market, like RIT</div></div>
+      <div class="stat"><div class="k">Cash</div><div class="v ${cls(pos.cash)}">${signed(pos.cash)}</div><div class="tiny muted">after ${money(pos.fees || 0)} in fees</div></div>
+      <div class="stat"><div class="k">P&amp;L at midquote</div><div class="v ${cls(mark)}">${mark == null ? '—' : signed(Number(mark.toFixed(2)))}</div><div class="tiny muted">marked to market</div></div>
     </div>
   </div>
   <div class="book-group">
-    <div class="book-title">P&amp;L if the stock turns out to be worth…</div>
-    <table class="pnlgrid"><thead><tr>${VALS.map(v => `<th class="num">${money(v)}</th>`).join('')}</tr></thead>
-      <tbody><tr>${VALS.map(v => { const x = Number(C.pnlAt(pos, v).toFixed(2)); return `<td class="num ${cls(x)}">${signed(x)}</td>`; }).join('')}</tr></tbody></table>
+    <div class="book-title">P&amp;L if the value is</div>
+    <div class="pnlgrid">${VALS.map(v => { const x = Number(C.pnlAt(pos, v).toFixed(2)); return `<div><span class="k">${money(v)}</span><span class="v ${cls(x)}">${signed(x)}</span></div>`; }).join('')}</div>
   </div>`;
 }
 
@@ -632,28 +639,28 @@ function roleCardHtml(role, trueValue) {
   const rg = S.pub.informedRange;
   const nTr = (S.pub.traders || []).length;
   const told = !rg ? ''
-    : rg.min === rg.max ? ` Exactly <b>${rg.min}</b> of the ${nTr} traders ${rg.min === 1 ? 'is' : 'are'} informed.`
-    : ` Between <b>${rg.min}</b> and <b>${rg.max}</b> of the ${nTr} traders are informed; the exact number was drawn at random.`;
-  const muPct = Math.round((S.pub.mu || 0) * 100);
-  const mech = `<p class="small muted">The bots quote like a textbook market maker: they start with every value equally likely, treat each share bought as evidence the value is above the price paid and each share sold as evidence it is below (they assume about <b>${muPct}%</b> of traders are informed), and lean against their own inventory. Every fill costs <b>${money(s.commission)}</b> a share. Orders are up to <b>${s.maxOrder}</b> shares${s.cooldownMs > 0 ? `, at most one fill every <b>${s.cooldownMs / 1000}s</b>` : ''}${s.posLimit > 0 ? `, and your position may not exceed <b>${s.posLimit}</b>` : ', with no position limit'}.</p>`;
+    : rg.min === rg.max ? ` <b>${rg.min}</b> of the ${nTr} traders ${rg.min === 1 ? 'knows' : 'know'} the value.`
+    : ` <b>${rg.min}</b> to <b>${rg.max}</b> of the ${nTr} traders know the value.`;
+  const range = `<span class="value muted">${money(LO)}–${money(HI)}</span>`;
+  const fine = `<p class="tiny muted mech">${s.maxOrder > 1 ? `Orders of 1 to ${s.maxOrder} shares` : 'One share per order'} · ${money(s.commission)} a share in fees${s.cooldownMs > 0 ? ` · one fill every ${s.cooldownMs / 1000}s` : ''}${s.posLimit > 0 ? ` · position limit ${s.posLimit} shares` : ''}</p>`;
   if (role === 'mm') {
-    return `<div class="role-head"><span class="role-name">Role: Market maker</span><span class="value muted">${money(LO)}–${money(HI)}</span><span class="small muted">Keep a bid and an ask posted, at most ${money(s.maxSpread)} apart. You take the other side of every trade at your price.${told}</span></div>
-      <p class="small muted mm-rules">Your quote goes live the moment you post it and stays until you change it. Each side is good for <b>${s.quoteSize}</b> shares; once a side has been hit for that many it steps <b>${money(s.quoteWiden)}</b> away on its own, once, until you re-post. Traders pay ${money(s.commission)} a share in fees; you pay none. If two market makers show the same best price, a coin flip decides who gets the trade.</p>
+    const size = s.quoteSize > 0 && s.quoteWiden > 0 ? `Each side is good for <b>${s.quoteSize}</b> shares, then steps <b>${money(s.quoteWiden)}</b> away until you re-post. ` : '';
+    return `<div class="role-head"><span class="role-name">Market maker</span>${range}<span class="small muted">Keep a bid and an ask posted, at most ${money(s.maxSpread)} apart. You take the other side of every trade.${told}</span></div>
+      <p class="small muted mm-rules">${size}Traders pay ${money(s.commission)} a share in fees; you pay none. Ties between market makers go to a coin flip.</p>
       <div class="tips">
-        <p class="small"><b>When you are long:</b> move both prices down, to attract buyers and discourage sellers.</p>
-        <p class="small"><b>When you are short:</b> move both prices up, to attract sellers and discourage buyers.</p>
-        <p class="small"><b>When the flow leans one way:</b> shift that way and widen. The informed traders are probably on that side.</p>
-        <p class="small"><b>Watch the clock:</b> whatever you hold at the bell is marked at the true value.</p>
+        <p class="small"><b>Long?</b> Lower both prices.</p>
+        <p class="small"><b>Short?</b> Raise both prices.</p>
+        <p class="small"><b>One-sided flow?</b> Move with it and widen: the informed are on that side.</p>
+        <p class="small"><b>At the bell</b> your inventory is marked at the true value.</p>
       </div>`;
   }
   if (role === 'informed') {
-    const tip = `Buy while the ask is below ${money(trueValue)} and sell while the bid is above it. Every share you trade pushes the quotes toward your value, so trading all at once pays the worst prices. Spread it out, and watch the clock: an unfilled edge at the bell is worth nothing.`;
-    return `<div class="role-head"><span class="role-name">Role: Informed trader</span><span class="value">${money(trueValue)}</span><span class="small muted">You know the answer. Keep it to yourself.</span></div>
-      <p class="small muted mm-rules">Everyone else only knows it is one of ${VALS.map(money).join(', ')}, each equally likely.${told}</p>${mech}<div class="tips"><p class="small"><b>Tip:</b> ${tip}</p></div>`;
+    return `<div class="role-head"><span class="role-name">Informed trader</span><span class="value">${money(trueValue)}</span><span class="small muted">The stock is worth ${money(trueValue)}. Keep it to yourself.${told}</span></div>
+      <p class="small">Buy while the ask is below ${money(trueValue)}, sell while the bid is above it. Every order moves the price toward the value, and everyone can see who trades. What you have not traded by the bell earns nothing.</p>${fine}`;
   }
-  return `<div class="role-head"><span class="role-name">Role: Uninformed trader</span><span class="value muted">${money(LO)}–${money(HI)}</span><span class="small muted">Six values in $10 steps, equally likely. Fair value before trading is ${money(C.MID0)}.${told}</span></div>
-    ${mech}<div class="tips">
-    <p class="small"><b>Tip:</b> Watch the tape and the price. Informed traders have to trade to profit, and their trades push the bots' prices toward the truth. Analyst hints are right most of the time but not always. Every round trip costs you the spread plus fees, so do not trade just to trade.</p></div>`;
+  const bots = s.makers === 'humans' ? '' : 'The bots read every buy as a sign the value is above the price paid, and every sell as a sign it is below. ';
+  return `<div class="role-head"><span class="role-name">Uninformed trader</span>${range}<span class="small muted">One of ${VALS.length} values, ${money(VALS[1] - VALS[0])} apart, equally likely.${told}</span></div>
+    <p class="small">${bots}Informed traders must trade to profit, so watch who trades and which way. Every round trip costs you the spread plus fees.</p>${fine}`;
 }
 
 // ---- player screens ----
@@ -662,9 +669,17 @@ function renderPlayer() {
   const phase = S.meta.phase;
   const role = S.priv?.role;
   if (phase === C.PHASES.LOBBY || !role || S.priv?.heat !== heatNo()) return renderWait();
-  if (phase === C.PHASES.REVEAL) { showView('reveal'); $('#rvCard').innerHTML = revealHtml(S.pub.reveal, { me: S.uid }); return; }
+  if (phase === C.PHASES.REVEAL) return renderReveal();
   if (role === 'mm') return renderMM();
   renderTrader();
+}
+
+function renderReveal() {
+  showView('reveal');
+  const rv = S.pub.reveal;
+  $('#rvHead').innerHTML = revealHeadHtml(rv);
+  drawChart($('#rvChart'), tapeArr(), chartOpts($('#rvChart')));
+  $('#rvCard').innerHTML = revealBodyHtml(rv, { me: S.uid });
 }
 
 function renderWait() {
@@ -672,8 +687,8 @@ function renderWait() {
   const names = Object.values(S.players).map(p => `<span class="pill"><span class="dot ${p.online ? 'on' : ''}"></span>${esc(p.name)}</span>`).join('');
   const inHeat = S.meta.phase !== C.PHASES.LOBBY;
   $('#waitMsg').innerHTML = inHeat
-    ? `A heat is already in progress. You will be dealt in when the host starts the next one.`
-    : `You joined room <b>${esc(S.code)}</b> as <b>${esc(S.name || nameOf(S.uid))}</b>. ${heatNo() > 1 ? `Heat ${heatNo()} is being set up.` : 'Waiting for the host to start.'}`;
+    ? 'A heat is in progress. You will be dealt in at the next one.'
+    : `Room <b>${esc(S.code)}</b>, playing as <b>${esc(S.name || nameOf(S.uid))}</b>. Waiting for the host to start heat ${heatNo()}.`;
   $('#waitPlayers').innerHTML = names;
   $('#waitSeason').innerHTML = S.pub.season ? `<h3>Season so far</h3>${seasonHtml(S.pub.season, S.uid)}` : '';
 }
@@ -707,14 +722,14 @@ function renderTrader() {
     </div>
     <div class="row">
       <button class="btn" data-flatten="1" ${dis || (pos.shares === 0 && !waiting ? 'disabled' : '')}>Close position</button>
-      ${waiting ? `<span class="small muted">${plural(waiting, 'order')} waiting for the host…</span> <button class="btn small" data-cancel="1">Cancel waiting</button>` : ''}
+      ${waiting ? `<span class="small muted">${plural(waiting, 'order')} queued</span> <button class="btn small" data-cancel="1">Cancel</button>` : ''}
     </div>`;
   const stale = (S.mySlot || S.sending) && Date.now() - S.sentAt > 6000;
   $('#trMsg').textContent = stale ? 'The host has not picked up your order. Check that the host screen is open.' : coolLeft ? `Next fill in ${(coolLeft / 1000).toFixed(1)}s` : '';
   $('#trBook').innerHTML = bookHtml(S.uid);
   $('#trNews').innerHTML = newsHtml();
   $('#trTrades').innerHTML = myTradesHtml(S.uid);
-  drawChart($('#trChart'), tapeArr(), chartOpts());
+  drawChart($('#trChart'), tapeArr(), chartOpts($('#trChart')));
   $('#trTape').innerHTML = tapeHtml();
 }
 
@@ -726,8 +741,8 @@ function renderMM() {
   $('#mmTop').innerHTML = bannerHtml();
   const live = S.pub.quotes?.[S.uid] || null;
   const f = { bid: 0, ask: 0, widenedBid: false, widenedAsk: false, ...(S.pub.quoteFills?.[S.uid] || {}) };
-  const sideBox = (k, label, widened) => `<div class="qbox live"><div class="k">Your live ${label}</div><div class="v">${live && live[k] != null ? money(live[k]) : '—'}</div>
-      <div class="tiny ${widened ? 'neg' : 'muted'}">${live ? `${f[k]} of ${s.quoteSize} shares hit${widened ? ` · stepped ${money(s.quoteWiden)} away` : ''}` : 'Not posted yet'}</div></div>`;
+  const sideBox = (k, label, widened) => `<div class="qbox live"><div class="k">Live ${label}</div><div class="v">${live && live[k] != null ? money(live[k]) : '—'}</div>
+      <div class="tiny ${widened ? 'neg' : 'muted'}">${!live ? 'Not posted yet' : widened ? `${plural(f[k], 'share')} hit · stepped ${money(s.quoteWiden)} away` : s.quoteSize > 0 && s.quoteWiden > 0 ? `${f[k]} of ${s.quoteSize} shares hit` : `${plural(f[k], 'share')} hit`}</div></div>`;
   $('#mmQuotes').innerHTML = `<div class="quote-pair">${sideBox('bid', 'bid', f.widenedBid)}${sideBox('ask', 'ask', f.widenedAsk)}</div>${quotesHtml()}`;
   // pre-fill the inputs once per heat so typing is never overwritten
   if (S.mmFormHeat !== heatNo()) {
@@ -739,11 +754,11 @@ function renderMM() {
   }
   const locked = ![C.PHASES.TRADING, C.PHASES.PAUSED].includes(S.meta.phase);
   for (const b of $$('#mmForm button, #mmForm input')) b.disabled = locked;
-  $('#mmPost').textContent = live ? 'Post new quote' : 'Post opening quote';
+  $('#mmPost').textContent = live ? 'Post' : 'Post opening quote';
   $('#mmBook').innerHTML = bookHtml(S.uid);
   $('#mmNews').innerHTML = newsHtml();
   $('#mmTrades').innerHTML = myTradesHtml(S.uid, true);
-  drawChart($('#mmChart'), tapeArr(), chartOpts());
+  drawChart($('#mmChart'), tapeArr(), chartOpts($('#mmChart')));
   $('#mmTape').innerHTML = tapeHtml();
 }
 
@@ -803,8 +818,8 @@ function renderHost() {
   const z = C.sumPnl(S.pub.positions || {}, S.pub.fees || 0);
   const ok = z.shares === 0 && z.cash === 0;
   $('#hostZero').className = `small zero ${ok ? 'ok' : 'bad'}`;
-  $('#hostZero').textContent = ok ? `Zero-sum check: shares sum to 0 and cash plus ${money(S.pub.fees || 0)} of fees sums to $0.` : `Zero-sum check FAILED: ${z.shares} shares / ${signed(z.cash)}.`;
-  drawChart($('#hostChart'), tapeArr(), chartOpts());
+  $('#hostZero').textContent = ok ? `Zero-sum check: shares net to 0, and cash plus ${money(S.pub.fees || 0)} in fees nets to $0.` : `Zero-sum check FAILED: ${z.shares} shares / ${signed(z.cash)}.`;
+  drawChart($('#hostChart'), tapeArr(), chartOpts($('#hostChart')));
   $('#hostTape').innerHTML = tapeHtml(200);
   $('#hostSeason').innerHTML = S.pub.season ? seasonHtml(S.pub.season) : '<p class="muted">No heats scored yet.</p>';
   if (phase === C.PHASES.REVEAL) $('#hostReveal').innerHTML = revealHtml(S.pub.reveal, { host: true });
@@ -813,7 +828,7 @@ function renderHost() {
 function tallyHtml() {
   const roles = S.host?.roles || {};
   const uids = [...makerUids(), ...(S.pub.traders || [])];
-  const roleName = { mm: 'Market maker', informed: 'Informed', noise: 'Noise' };
+  const roleName = { mm: 'Market maker', informed: 'Informed', noise: 'Uninformed' };
   const dot = u => (C.isBot(u) ? '' : `<span class="dot ${S.players[u]?.online ? 'on' : ''}"></span>`);
 
   // Projectable view: who is in the heat and what they do, nothing else. Positions, P&L,
@@ -824,7 +839,7 @@ function tallyHtml() {
       return `<tr class="${C.isBot(u) ? 'bot' : ''}"><td>${esc(nameOf(u))} ${dot(u)}</td><td class="role">${label}</td></tr>`;
     }).join('');
     return `<table class="tally"><thead><tr><th>Player</th><th>Role</th></tr></thead><tbody>${rows}</tbody></table>
-      <p class="tiny muted">Positions, P&amp;L, trader roles and the true value are hidden, so this screen is safe to project. Click <b>Show roles (private)</b> to see them.</p>`;
+      <p class="tiny muted">Positions, P&amp;L, roles and the true value are hidden, so this screen is safe to project.</p>`;
   }
 
   const rows = uids.map(u => {
@@ -840,7 +855,7 @@ function tallyHtml() {
       <td class="num ${cls(tv)}">${tv == null ? '—' : signed(tv)}</td></tr>`;
   }).join('');
   return `<table class="tally"><thead><tr><th>Player</th><th>Role (host only)</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Fees</th><th class="num">At mid</th><th class="num">At true value</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="tiny muted">True value this heat: <b>${money(S.host?.trueValue)}</b>. Private view: the role column, the bots' beliefs, the last column and this line must not be projected.</p>`;
+    <p class="tiny muted">True value this heat: <b>${money(S.host?.trueValue)}</b>. Private view: do not project.</p>`;
 }
 
 // ---- board ----
@@ -853,7 +868,7 @@ function renderBoard() {
   $('#bdQuotes').innerHTML = quotesHtml();
   $('#bdNews').innerHTML = newsHtml(6);
   $('#bdTape').innerHTML = tapeHtml(30);
-  drawChart($('#bdChart'), tapeArr(), chartOpts());
+  drawChart($('#bdChart'), tapeArr(), chartOpts($('#bdChart')));
   const rv = S.meta.phase === C.PHASES.REVEAL;
   $('#bdReveal').hidden = !rv;
   if (rv) $('#bdReveal').innerHTML = revealHtml(S.pub.reveal, {});
@@ -861,20 +876,29 @@ function renderBoard() {
 
 // ---- reveal and season ----
 
-function revealHtml(rv, { me } = {}) {
+function revealHeadHtml(rv) {
   if (!rv) return '<p class="muted">Waiting for results…</p>';
+  const informed = (rv.results?.human || []).filter(r => r.role === 'informed').map(r => esc(r.name));
+  return `<div class="reveal-head"><h2>Heat ${rv.heat || ''} reveal</h2><span class="value">The stock was worth ${money(rv.trueValue)}</span>${informed.length ? `<span class="muted">Informed: ${informed.join(', ')}</span>` : ''}${rv.practice ? '<span class="pill">Practice heat, not scored</span>' : ''}</div>`;
+}
+
+function revealBodyHtml(rv, { me } = {}) {
+  if (!rv) return '';
   const roleName = { mm: 'Market maker', informed: 'Informed', noise: 'Uninformed' };
   const humans = rv.results?.human || [];
   const bots = rv.results?.bots || [];
   const rows = humans.map(r => `<tr class="${r.overall === 1 ? 'rank1' : ''} ${r.uid === me ? 'me' : ''}"><td>${r.overall} of ${humans.length}</td><td>${esc(r.name)}${r.uid === me ? ' (you)' : ''}</td>
       <td>${roleName[r.role] || r.role} <span class="tiny muted">${r.roleRank} of ${r.roleSize}</span></td><td class="num">${r.shares}</td><td class="num">${signed(Number(r.cash.toFixed(2)))}</td><td class="num">${money(r.fees || 0)}</td><td class="num ${cls(r.pnl)}">${signed(Number(r.pnl.toFixed(2)))}</td></tr>`).join('');
   const botRows = bots.map(r => `<tr><td>${esc(r.name)}</td><td class="num">${r.shares}</td><td class="num">${signed(Number(r.cash.toFixed(2)))}</td><td class="num ${cls(r.pnl)}">${signed(Number(r.pnl.toFixed(2)))}</td></tr>`).join('');
-  return `<div class="reveal-head"><h2>Heat ${rv.heat || ''} reveal</h2><span class="value">The stock was worth ${money(rv.trueValue)}</span>${rv.practice ? '<span class="pill">Practice heat: nothing scored</span>' : ''}</div>
-    <h3>Traders</h3><table><thead><tr><th>Rank</th><th>Player</th><th>Role</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Fees</th><th class="num">P&amp;L at ${money(rv.trueValue)}</th></tr></thead><tbody>${rows}</tbody></table>
+  // a solo practice heat has no season to speak of
+  const season = S.pub.season && S.mode !== 'practice' ? `<h3>Season leaderboard</h3>${seasonHtml(S.pub.season, me)}` : '';
+  return `<h3>Results</h3><table><thead><tr><th>Rank</th><th>Player</th><th>Role</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">Fees</th><th class="num">P&amp;L at ${money(rv.trueValue)}</th></tr></thead><tbody>${rows}</tbody></table>
     ${activityHtml(humans, me)}
     ${botRows ? `<h3>Bot market makers</h3><table><thead><tr><th>Bot</th><th class="num">Shares</th><th class="num">Cash</th><th class="num">P&amp;L at ${money(rv.trueValue)}</th></tr></thead><tbody>${botRows}</tbody></table>` : ''}
-    ${S.pub.season ? `<h3>Season leaderboard</h3>${seasonHtml(S.pub.season, me)}` : ''}`;
+    ${season}`;
 }
+
+const revealHtml = (rv, opts) => revealHeadHtml(rv) + revealBodyHtml(rv, opts);
 
 function activityHtml(humans, me) {
   const rows = humans.filter(r => r.stats);
@@ -889,11 +913,14 @@ function seasonHtml(season, me) {
   if (!rows.length) return '<p class="muted">No heats scored yet.</p>';
   return `<table class="season"><thead><tr><th>Place</th><th>Player</th><th class="num">Heats</th><th class="num">Average rank</th><th class="num">Total P&amp;L</th></tr></thead><tbody>
     ${rows.map(r => `<tr class="${r.place === 1 ? 'rank1' : ''} ${r.uid === me ? 'me' : ''}"><td>${r.place}</td><td>${esc(r.name)}${r.uid === me ? ' (you)' : ''}</td><td class="num">${r.heats}</td><td class="num">${r.avgRank.toFixed(2)}</td><td class="num ${cls(r.totalPnl)}">${signed(r.totalPnl)}</td></tr>`).join('')}</tbody></table>
-    <p class="tiny muted">Scored the way the Rotman competition scores: your rank in each heat is averaged, and the lowest average wins.</p>`;
+    <p class="tiny muted">Rank in each heat is averaged and the lowest average wins, as at the Rotman competition.</p>`;
 }
 
-function chartOpts() {
-  const base = { xLabels: ['Start of heat', 'End of heat'], maxQty: settings().maxOrder, values: C.VALUES };
+/** Chart options. The viewBox follows the element's width on screen, so the labels are one size on a phone and on a projector. */
+function chartOpts(svg) {
+  const w = svg ? Math.round(svg.getBoundingClientRect().width) : 0;
+  const width = w ? Math.max(340, Math.min(980, w)) : 640;
+  const base = { maxQty: settings().maxOrder, values: C.VALUES, width, height: Math.round(Math.max(230, Math.min(340, width / 2))) };
   if (S.mode === 'host' && S.hostPrivate && S.host?.roles) {
     const roles = S.host.roles;
     return { ...base, informed: new Set(Object.keys(roles).filter(u => roles[u] === 'informed')), trueValue: S.host.trueValue };

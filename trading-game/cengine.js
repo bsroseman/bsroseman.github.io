@@ -1,20 +1,16 @@
-// cengine.js — pure game logic for CONTINUOUS MODE. No Firebase, no DOM.
+// cengine.js — pure game logic. No Firebase, no DOM.
 //
-// Continuous mode drops the turn order of the original game: every trader can hit the
-// market-maker quotes whenever they like until the heat clock runs out. The stock is worth one
-// of six equally likely values ($100 to $150 in $10 steps) rather than the coin flip of the
-// turn-based game, so the price keeps moving instead of pinning at one of two answers.
+// A stock is worth one of six equally likely values ($100 to $150 in $10 steps) and some traders
+// are told which. Every trader can hit the market makers' quotes whenever they like until the heat
+// clock runs out, and the price keeps moving as the market learns.
 //
-// The market makers are bots run by the host's referee. They are the multi-value version of the
-// Computer MM in engine.js: a belief over the six values that every share traded updates, and a
-// bid and ask at which they expect to break even against a mix of informed and noise traders,
-// plus an inventory lean and widening because here they are hit continuously. Everything is
+// The market makers are bots run by the host's referee, unless the host deals that role to
+// students. A bot holds a belief over the six values that every share traded updates, and quotes
+// the bid and ask at which it expects to break even against a mix of informed and uninformed
+// traders, plus an inventory lean and widening because it is hit continuously. Everything is
 // deterministic given its inputs so it can be unit-tested (tests/cengine.test.js).
 //
-// Shared helpers (money formatting, room codes, shuffling, best-quote search) come from engine.js.
-
-import { roundToStep, shuffle, bestQuotes, fmtMoney, fmtSigned, makeRoomCode, informedShare, validateQuote, shiftQuote, widenQuote, narrowQuote } from './engine.js';
-export { roundToStep, shuffle, bestQuotes, fmtMoney, fmtSigned, makeRoomCode, validateQuote, shiftQuote, widenQuote, narrowQuote };
+// In the code the uninformed role is called 'noise'; on screen it reads "uninformed trader".
 
 export const MODE = 'continuous';
 export const VALUES = Object.freeze([100, 110, 120, 130, 140, 150]);
@@ -87,6 +83,71 @@ export function normalizeSettings(input = {}) {
   return s;
 }
 
+// ---------- prices and quotes ----------
+
+export function roundToStep(price, step = 1) {
+  const p = Number(price);
+  if (!Number.isFinite(p)) return NaN;
+  const r = Math.round(p / step) * step;
+  return Number(r.toFixed(6)); // avoid 0.1+0.2 artefacts
+}
+
+/**
+ * Validate a quote {bid, ask}. Returns {ok, error} or {ok: true, quote: {bid, ask}}.
+ * Both sides are required, ask must be above bid, and the spread may not exceed settings.maxSpread.
+ */
+export function validateQuote(q, settings = DEFAULT_SETTINGS) {
+  const step = settings.priceStep || 1;
+  if (!q || q.bid == null || q.ask == null || q.bid === '' || q.ask === '') {
+    return { ok: false, error: 'Post both a bid and an ask.' };
+  }
+  const bid = roundToStep(q.bid, step);
+  const ask = roundToStep(q.ask, step);
+  if (!Number.isFinite(bid) || !Number.isFinite(ask)) return { ok: false, error: 'Prices must be numbers.' };
+  if (bid <= 0 || ask <= 0) return { ok: false, error: 'Prices must be positive.' };
+  if (ask <= bid) return { ok: false, error: 'The ask must be above the bid.' };
+  const spread = Number((ask - bid).toFixed(6));
+  if (spread > settings.maxSpread + 1e-9) {
+    return { ok: false, error: `Spread of $${spread} is wider than the $${settings.maxSpread} maximum.` };
+  }
+  return { ok: true, quote: { bid, ask } };
+}
+
+/** One-click quote adjustments used by the market maker screen. */
+export function shiftQuote(q, delta, settings = DEFAULT_SETTINGS) {
+  const step = settings.priceStep || 1;
+  return { bid: roundToStep(q.bid + delta * step, step), ask: roundToStep(q.ask + delta * step, step) };
+}
+export function widenQuote(q, settings = DEFAULT_SETTINGS) {
+  const step = settings.priceStep || 1;
+  return { bid: roundToStep(q.bid - step, step), ask: roundToStep(q.ask + step, step) };
+}
+export function narrowQuote(q, settings = DEFAULT_SETTINGS) {
+  const step = settings.priceStep || 1;
+  return { bid: roundToStep(q.bid + step, step), ask: roundToStep(q.ask - step, step) };
+}
+
+/**
+ * From live quotes {uid: {bid, ask}} find the best bid and ask and who is showing them.
+ * Ties are returned as multiple uids.
+ */
+export function bestQuotes(quotes = {}) {
+  let bestBid = null, bestAsk = null;
+  const bidMakers = [], askMakers = [];
+  for (const [uid, q] of Object.entries(quotes || {})) {
+    if (!q) continue;
+    if (Number.isFinite(q.bid)) {
+      if (bestBid === null || q.bid > bestBid) { bestBid = q.bid; bidMakers.length = 0; bidMakers.push(uid); }
+      else if (q.bid === bestBid) bidMakers.push(uid);
+    }
+    if (Number.isFinite(q.ask)) {
+      if (bestAsk === null || q.ask < bestAsk) { bestAsk = q.ask; askMakers.length = 0; askMakers.push(uid); }
+      else if (q.ask === bestAsk) askMakers.push(uid);
+    }
+  }
+  return { bestBid, bestAsk, bidMakers, askMakers };
+}
+
 // ---------- bots: belief over the six values ----------
 
 const uniform = () => VALUES.map(() => 1 / VALUES.length);
@@ -98,6 +159,13 @@ export function makeBots(settings = DEFAULT_SETTINGS) {
   const bots = {};
   for (let i = 0; i < settings.numBots; i++) bots[botUid(i)] = { name: BOT_NAMES[i], belief: uniform(), extra: i };
   return bots;
+}
+
+/** Expected share of informed traders, from the public informed range and the number of traders. */
+export function informedShare(informedRange, numTraders) {
+  if (!informedRange || !numTraders) return 0;
+  const mid = ((informedRange.min || 0) + (informedRange.max || 0)) / 2;
+  return Math.min(0.95, Math.max(0, mid / numTraders));
 }
 
 /** The informed share the bots assume: the host's override, or the midpoint of the announced range. */
@@ -319,6 +387,16 @@ export function validateOrder(uid, order, state) {
 
 // ---------- dealing ----------
 
+/** Deterministic shuffle given an rng() in [0,1). Fisher-Yates. */
+export function shuffle(arr, rng = Math.random) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+  }
+  return a;
+}
+
 /**
  * Deal roles for a heat. With bots making the market every human is a trader; with human market
  * makers, numMM of them are dealt 'mm' (host picks first, then at random) and the rest trade.
@@ -334,7 +412,7 @@ export function dealRoles(players, settings = DEFAULT_SETTINGS, opts = {}) {
 
   let mms = [];
   if (settings.makers === 'humans') {
-    if (uids.length < 2) throw new Error('Human market makers need at least two players: one to quote and one to trade.');
+    if (uids.length < 2) throw new Error('Student market makers need at least two players: one to quote and one to trade.');
     const numMM = Math.min(settings.numMM, uids.length - 1);
     mms = (opts.fixedMMs || []).filter(u => uids.includes(u)).slice(0, numMM);
     if (force?.role === 'mm' && !mms.includes(force.uid)) mms = [force.uid, ...mms].slice(0, numMM);
@@ -373,7 +451,7 @@ export function makeHint(trueValue, settings = DEFAULT_SETTINGS, rng = Math.rand
     value = others[Math.min(others.length - 1, Math.floor(rng() * others.length))];
   }
   const pct = Math.round(settings.hintAccuracy * 100);
-  return { value, text: `Analyst note: our model says the stock is worth ${fmtMoney(value)}. (Analyst notes name the right value about ${pct}% of the time.)` };
+  return { value, text: `Our model says the stock is worth ${fmtMoney(value)}. Analyst notes are right about ${pct}% of the time.` };
 }
 
 // ---------- trader statistics ----------
@@ -504,6 +582,26 @@ export function tapeToCsv(tape, meta = {}) {
 }
 
 // ---------- misc ----------
+
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O, to avoid confusion with 1 and 0
+export function makeRoomCode(rng = Math.random, len = 4) {
+  let s = '';
+  for (let i = 0; i < len; i++) s += CODE_ALPHABET[Math.floor(rng() * CODE_ALPHABET.length)];
+  return s;
+}
+
+export function fmtMoney(n) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  const sign = n < 0 ? '−' : '';
+  const abs = Math.abs(n);
+  return `${sign}$${Number.isInteger(abs) ? abs.toLocaleString() : abs.toFixed(2)}`;
+}
+export function fmtSigned(n) {
+  if (n == null || !Number.isFinite(n)) return '—';
+  if (n === 0) return '$0';
+  const abs = Math.abs(n);
+  return (n > 0 ? '+' : '−') + '$' + (Number.isInteger(abs) ? abs.toLocaleString() : abs.toFixed(2));
+}
 
 export function fmtClock(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
